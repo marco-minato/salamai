@@ -25,46 +25,167 @@
        }
       },
       {
+       "type": "tile",
+       "entity": "script.salumi_prepara_cella",
+       "name": "Prepara",
+       "icon": "mdi:radiator",
+       "color": "orange",
+       "hide_state": true,
+       "vertical": true,
+       "grid_options": {
+        "columns": 3
+       },
+       "tap_action": {
+        "action": "perform-action",
+        "perform_action": "script.salumi_prepara_cella",
+        "confirmation": {
+         "text": "Accendere la stufa per portare la cella a 22 °C? Ti avviso quando è pronta per inserire i salumi."
+        }
+       }
+      },
+      {
+       "type": "tile",
+       "entity": "script.salumi_avvia_ciclo",
+       "name": "Partenza",
+       "icon": "mdi:play",
+       "color": "green",
+       "hide_state": true,
+       "vertical": true,
+       "grid_options": {
+        "columns": 3
+       },
+       "tap_action": {
+        "action": "perform-action",
+        "perform_action": "script.salumi_avvia_ciclo",
+        "confirmation": {
+         "text": "Salumi inseriti? Parte lo sgocciolamento (22 °C, 12 h, UR da tabella)."
+        }
+       }
+      },
+      {
+       "type": "tile",
+       "entity": "script.salumi_fase_successiva",
+       "name": "Avanti",
+       "icon": "mdi:skip-next",
+       "color": "amber",
+       "hide_state": true,
+       "vertical": true,
+       "grid_options": {
+        "columns": 3
+       },
+       "tap_action": {
+        "action": "perform-action",
+        "perform_action": "script.salumi_fase_successiva",
+        "confirmation": {
+         "text": "Passare subito alla fase successiva?"
+        }
+       }
+      },
+      {
+       "type": "tile",
+       "entity": "script.salumi_ferma_ciclo",
+       "name": "Ferma",
+       "icon": "mdi:stop",
+       "color": "red",
+       "hide_state": true,
+       "vertical": true,
+       "grid_options": {
+        "columns": 3
+       },
+       "tap_action": {
+        "action": "perform-action",
+        "perform_action": "script.salumi_ferma_ciclo",
+        "confirmation": {
+         "text": "Fermare il ciclo e spegnere stufa e umidificatore?"
+        }
+       }
+      },
+      {
        "type": "entities",
        "entities": [
         {
-         "type": "attribute",
-         "entity": "sensor.salumi_fase",
-         "attribute": "temp_target",
-         "name": "Temperatura obiettivo",
-         "suffix": "°C",
-         "icon": "mdi:thermometer"
+         "type": "conditional",
+         "conditions": [
+          {
+           "entity": "input_boolean.salumi_ciclo_attivo",
+           "state": "on"
+          }
+         ],
+         "row": {
+          "type": "attribute",
+          "entity": "sensor.salumi_fase",
+          "attribute": "temp_target",
+          "name": "Temperatura obiettivo",
+          "suffix": "°C",
+          "icon": "mdi:thermometer"
+         }
         },
         {
-         "type": "attribute",
-         "entity": "sensor.salumi_fase",
-         "attribute": "ur_target",
-         "name": "Umidità obiettivo",
-         "suffix": "%",
-         "icon": "mdi:water-percent"
+         "type": "conditional",
+         "conditions": [
+          {
+           "entity": "input_boolean.salumi_ciclo_attivo",
+           "state": "on"
+          }
+         ],
+         "row": {
+          "type": "attribute",
+          "entity": "sensor.salumi_fase",
+          "attribute": "ur_target",
+          "name": "Umidità obiettivo",
+          "suffix": "%",
+          "icon": "mdi:water-percent"
+         }
         },
         {
-         "type": "attribute",
-         "entity": "sensor.salumi_fase",
-         "attribute": "fine_fase",
-         "name": "Fine fase",
-         "format": "datetime",
-         "icon": "mdi:timer-sand"
+         "type": "conditional",
+         "conditions": [
+          {
+           "entity": "input_boolean.salumi_ciclo_attivo",
+           "state": "on"
+          }
+         ],
+         "row": {
+          "type": "attribute",
+          "entity": "sensor.salumi_fase",
+          "attribute": "fine_fase",
+          "name": "Fine fase",
+          "format": "datetime",
+          "icon": "mdi:timer-sand"
+         }
         },
         {
-         "type": "attribute",
-         "entity": "sensor.salumi_fase",
-         "attribute": "ore_trascorse",
-         "name": "Ore dall'inizio",
-         "suffix": "h",
-         "icon": "mdi:clock-outline"
+         "type": "conditional",
+         "conditions": [
+          {
+           "entity": "input_boolean.salumi_ciclo_attivo",
+           "state": "on"
+          }
+         ],
+         "row": {
+          "type": "attribute",
+          "entity": "sensor.salumi_fase",
+          "attribute": "ore_trascorse",
+          "name": "Ore dall'inizio",
+          "suffix": "h",
+          "icon": "mdi:clock-outline"
+         }
         },
         {
-         "entity": "input_datetime.salumi_inizio_ciclo",
-         "name": "Inizio ciclo",
-         "type": "simple-entity",
-         "tap_action": {
-          "action": "none"
+         "type": "conditional",
+         "conditions": [
+          {
+           "entity": "input_boolean.salumi_ciclo_attivo",
+           "state": "on"
+          }
+         ],
+         "row": {
+          "entity": "input_datetime.salumi_inizio_ciclo",
+          "name": "Inizio ciclo",
+          "type": "simple-entity",
+          "tap_action": {
+           "action": "none"
+          }
          }
         },
         {
@@ -92,82 +213,6 @@
          }
         }
        ]
-      },
-      {
-       "type": "tile",
-       "entity": "script.salumi_prepara_cella",
-       "name": "Prepara cella",
-       "icon": "mdi:radiator",
-       "color": "orange",
-       "hide_state": true,
-       "vertical": true,
-       "grid_options": {
-        "columns": 3
-       },
-       "tap_action": {
-        "action": "perform-action",
-        "perform_action": "script.salumi_prepara_cella",
-        "confirmation": {
-         "text": "Accendere la stufa per portare la cella a 22 °C? Ti avviso quando è pronta per inserire i salumi."
-        }
-       }
-      },
-      {
-       "type": "tile",
-       "entity": "script.salumi_avvia_ciclo",
-       "name": "Partenza ciclo",
-       "icon": "mdi:play",
-       "color": "green",
-       "hide_state": true,
-       "vertical": true,
-       "grid_options": {
-        "columns": 3
-       },
-       "tap_action": {
-        "action": "perform-action",
-        "perform_action": "script.salumi_avvia_ciclo",
-        "confirmation": {
-         "text": "Salumi inseriti? Parte lo sgocciolamento (22 °C, 12 h, UR da tabella)."
-        }
-       }
-      },
-      {
-       "type": "tile",
-       "entity": "script.salumi_fase_successiva",
-       "name": "Fase successiva",
-       "icon": "mdi:skip-next",
-       "color": "amber",
-       "hide_state": true,
-       "vertical": true,
-       "grid_options": {
-        "columns": 3
-       },
-       "tap_action": {
-        "action": "perform-action",
-        "perform_action": "script.salumi_fase_successiva",
-        "confirmation": {
-         "text": "Passare subito alla fase successiva?"
-        }
-       }
-      },
-      {
-       "type": "tile",
-       "entity": "script.salumi_ferma_ciclo",
-       "name": "Ferma ciclo",
-       "icon": "mdi:stop",
-       "color": "red",
-       "hide_state": true,
-       "vertical": true,
-       "grid_options": {
-        "columns": 3
-       },
-       "tap_action": {
-        "action": "perform-action",
-        "perform_action": "script.salumi_ferma_ciclo",
-        "confirmation": {
-         "text": "Fermare il ciclo e spegnere stufa e umidificatore?"
-        }
-       }
       },
       {
        "type": "heading",
@@ -227,87 +272,9 @@
        }
       },
       {
-       "type": "history-graph",
-       "title": "Fasi del ciclo",
-       "hours_to_show": 408,
-       "entities": [
-        {
-         "entity": "sensor.salumi_fase",
-         "name": "Fase"
-        }
-       ],
-       "grid_options": {
-        "columns": 12
-       }
-      },
-      {
        "type": "markdown",
        "content": "Archivio del ciclo: `/share/salumi/{{ states('input_text.salumi_cartella_ciclo') or '—' }}/`",
        "text_only": true
-      },
-      {
-       "type": "vertical-stack",
-       "cards": [
-        {
-         "type": "entities",
-         "title": "Supervisione Claude",
-         "entities": [
-          {
-           "entity": "input_select.salumi_supervisione",
-           "name": "Modalità"
-          },
-          {
-           "entity": "sensor.salumi_supervisione_battito",
-           "name": "Ultimo segno di vita"
-          }
-         ]
-        },
-        {
-         "type": "conditional",
-         "conditions": [
-          {
-           "condition": "state",
-           "entity": "input_text.salumi_proposta",
-           "state_not": ""
-          }
-         ],
-         "card": {
-          "type": "vertical-stack",
-          "cards": [
-           {
-            "type": "markdown",
-            "content": "**Proposta di Claude**\n\n{{ states('input_text.salumi_proposta') }}\n\n*Risposta: {{ states('input_text.salumi_risposta') }}*"
-           },
-           {
-            "type": "horizontal-stack",
-            "cards": [
-             {
-              "type": "button",
-              "name": "Approva",
-              "icon": "mdi:check",
-              "tap_action": {
-               "action": "perform-action",
-               "perform_action": "script.salumi_approva_proposta",
-               "confirmation": {
-                "text": "Approvare la proposta di Claude?"
-               }
-              }
-             },
-             {
-              "type": "button",
-              "name": "Rifiuta",
-              "icon": "mdi:close",
-              "tap_action": {
-               "action": "perform-action",
-               "perform_action": "script.salumi_rifiuta_proposta"
-              }
-             }
-            ]
-           }
-          ]
-         }
-        }
-       ]
       }
      ]
     },
@@ -316,28 +283,12 @@
      "cards": [
       {
        "type": "heading",
-       "heading": "Ambiente",
+       "heading": "Camera (sonda)",
        "icon": "mdi:home-thermometer"
       },
       {
-       "type": "thermostat",
-       "entity": "climate.salumi_stufa",
-       "name": "Stufa"
-      },
-      {
-       "type": "humidifier",
-       "entity": "humidifier.salumi_umidita",
-       "name": "Umidificatore"
-      },
-      {
-       "type": "heading",
-       "heading": "Camera (sonda)",
-       "heading_style": "subtitle",
-       "icon": "mdi:sausage"
-      },
-      {
        "type": "tile",
-       "entity": "sensor.sonda_th_temperatura",
+       "entity": "sensor.cantina_camera_salumi_temperatura_camera",
        "name": "Temperatura",
        "vertical": true,
        "grid_options": {
@@ -346,7 +297,7 @@
       },
       {
        "type": "tile",
-       "entity": "sensor.sonda_th_umidita",
+       "entity": "sensor.cantina_camera_salumi_umidita_camera",
        "name": "Umidità",
        "vertical": true,
        "grid_options": {
@@ -357,6 +308,58 @@
        "type": "tile",
        "entity": "sensor.salumi_umidita_assoluta_camera",
        "name": "Umid. assoluta",
+       "vertical": true,
+       "grid_options": {
+        "columns": 4
+       }
+      },
+      {
+       "type": "thermostat",
+       "entity": "climate.cantina_camera_salumi_stufa",
+       "name": "Stufa",
+       "grid_options": {
+        "columns": 6
+       }
+      },
+      {
+       "type": "humidifier",
+       "entity": "humidifier.salumi_umidita",
+       "name": "Umidificatore",
+       "grid_options": {
+        "columns": 6
+       }
+      },
+      {
+       "type": "heading",
+       "heading": "Vasca (superfici)",
+       "heading_style": "subtitle",
+       "icon": "mdi:wall"
+      },
+      {
+       "type": "tile",
+       "entity": "sensor.cantina_camera_salumi_temperatura_parete",
+       "name": "Parete",
+       "icon": "mdi:wall",
+       "vertical": true,
+       "grid_options": {
+        "columns": 4
+       }
+      },
+      {
+       "type": "tile",
+       "entity": "sensor.cantina_camera_salumi_temperatura_pavimento",
+       "name": "Pavimento",
+       "icon": "mdi:floor-plan",
+       "vertical": true,
+       "grid_options": {
+        "columns": 4
+       }
+      },
+      {
+       "type": "tile",
+       "entity": "sensor.cantina_camera_salumi_margine_di_condensa",
+       "name": "Margine condensa",
+       "icon": "mdi:water-alert",
        "vertical": true,
        "grid_options": {
         "columns": 4
@@ -393,6 +396,362 @@
        "vertical": true,
        "grid_options": {
         "columns": 4
+       }
+      }
+     ]
+    },
+    {
+     "type": "grid",
+     "cards": [
+      {
+       "type": "heading",
+       "heading": "Attuatori",
+       "icon": "mdi:flash"
+      },
+      {
+       "type": "tile",
+       "entity": "switch.cantina_camera_salumi_lampada_1",
+       "name": "Lampada 1",
+       "icon": "mdi:heat-wave",
+       "color": "orange",
+       "vertical": true,
+       "grid_options": {
+        "columns": 4
+       }
+      },
+      {
+       "type": "tile",
+       "entity": "switch.cantina_camera_salumi_lampada_2",
+       "name": "Lampada 2",
+       "icon": "mdi:heat-wave",
+       "color": "orange",
+       "vertical": true,
+       "grid_options": {
+        "columns": 4
+       }
+      },
+      {
+       "type": "tile",
+       "entity": "switch.cantina_camera_salumi_lampada_3",
+       "name": "Lampada 3",
+       "icon": "mdi:heat-wave",
+       "color": "orange",
+       "vertical": true,
+       "grid_options": {
+        "columns": 4
+       }
+      },
+      {
+       "type": "tile",
+       "entity": "switch.cantina_camera_salumi_umidificatore_1",
+       "name": "Umidif. 1",
+       "icon": "mdi:air-humidifier",
+       "color": "blue",
+       "vertical": true,
+       "grid_options": {
+        "columns": 4
+       }
+      },
+      {
+       "type": "tile",
+       "entity": "switch.cantina_camera_salumi_umidificatore_2",
+       "name": "Umidif. 2",
+       "icon": "mdi:air-humidifier",
+       "color": "blue",
+       "vertical": true,
+       "grid_options": {
+        "columns": 4
+       }
+      },
+      {
+       "type": "tile",
+       "entity": "switch.cantina_camera_salumi_estrattore",
+       "name": "Estrattore",
+       "icon": "mdi:fan",
+       "color": "teal",
+       "vertical": true,
+       "grid_options": {
+        "columns": 4
+       }
+      },
+      {
+       "type": "tile",
+       "entity": "binary_sensor.salumi_umidificazione_bloccata",
+       "name": "Blocco anticondensa",
+       "icon": "mdi:water-off",
+       "grid_options": {
+        "columns": 12
+       }
+      },
+      {
+       "type": "glance",
+       "title": "Umidificatori",
+       "show_name": true,
+       "state_color": true,
+       "entities": [
+        {
+         "entity": "input_select.salumi_umidificatore_in_uso",
+         "name": "In uso",
+         "icon": "mdi:air-humidifier",
+         "tap_action": {
+          "action": "none"
+         }
+        },
+        {
+         "entity": "input_boolean.salumi_umidificatore_1_vuoto",
+         "name": "1 vuoto",
+         "tap_action": {
+          "action": "none"
+         }
+        },
+        {
+         "entity": "input_boolean.salumi_umidificatore_2_vuoto",
+         "name": "2 vuoto",
+         "tap_action": {
+          "action": "none"
+         }
+        }
+       ],
+       "grid_options": {
+        "columns": 12
+       }
+      },
+      {
+       "type": "tile",
+       "entity": "fan.cantina_camera_salumi_ventole_ricircolo",
+       "name": "Ventole ricircolo",
+       "icon": "mdi:fan",
+       "state_content": "state",
+       "grid_options": {
+        "columns": 12
+       },
+       "features": [
+        {
+         "type": "fan-speed"
+        }
+       ]
+      },
+      {
+       "type": "glance",
+       "show_name": true,
+       "state_color": false,
+       "entities": [
+        {
+         "entity": "sensor.cantina_camera_salumi_giri_ventola_1",
+         "name": "Giri 1"
+        },
+        {
+         "entity": "sensor.cantina_camera_salumi_giri_ventola_2",
+         "name": "Giri 2"
+        },
+        {
+         "entity": "sensor.cantina_camera_salumi_pwm_ventole_applicato",
+         "name": "PWM"
+        }
+       ],
+       "grid_options": {
+        "columns": 12
+       }
+      },
+      {
+       "type": "tile",
+       "entity": "sensor.cantina_camera_salumi_potenza_attuatori",
+       "name": "Potenza",
+       "icon": "mdi:flash-outline",
+       "grid_options": {
+        "columns": 6
+       }
+      },
+      {
+       "type": "tile",
+       "entity": "sensor.salumi_energia_ciclo_totale",
+       "name": "Energia ciclo",
+       "icon": "mdi:lightning-bolt",
+       "grid_options": {
+        "columns": 6
+       }
+      }
+     ]
+    },
+    {
+     "type": "grid",
+     "column_span": 3,
+     "cards": [
+      {
+       "type": "heading",
+       "heading": "Andamento",
+       "icon": "mdi:chart-line"
+      },
+      {
+       "type": "history-graph",
+       "title": "Temperatura e stufa (48 h)",
+       "hours_to_show": 48,
+       "entities": [
+        {
+         "entity": "sensor.cantina_camera_salumi_temperatura_camera",
+         "name": "Camera"
+        },
+        {
+         "entity": "sensor.salumi_temperatura_obiettivo",
+         "name": "Obiettivo"
+        },
+        {
+         "entity": "sensor.cantina_camera_salumi_temperatura_parete",
+         "name": "Parete"
+        },
+        {
+         "entity": "sensor.cantina_camera_salumi_temperatura_pavimento",
+         "name": "Pavimento"
+        },
+        {
+         "entity": "sensor.cantina_camera_salumi_punto_di_rugiada_camera",
+         "name": "Punto di rugiada"
+        },
+        {
+         "entity": "sensor.shelly_h_t_cantina_temperature",
+         "name": "Cantina"
+        },
+        {
+         "entity": "switch.cantina_camera_salumi_lampada_1",
+         "name": "Lampada 1"
+        },
+        {
+         "entity": "switch.cantina_camera_salumi_lampada_2",
+         "name": "Lampada 2"
+        },
+        {
+         "entity": "switch.cantina_camera_salumi_lampada_3",
+         "name": "Lampada 3"
+        }
+       ],
+       "grid_options": {
+        "columns": 12
+       }
+      },
+      {
+       "type": "history-graph",
+       "title": "Umidità (48 h)",
+       "hours_to_show": 48,
+       "entities": [
+        {
+         "entity": "sensor.cantina_camera_salumi_umidita_camera",
+         "name": "UR camera"
+        },
+        {
+         "entity": "sensor.salumi_ur_obiettivo",
+         "name": "UR obiettivo"
+        },
+        {
+         "entity": "sensor.shelly_h_t_cantina_humidity",
+         "name": "UR cantina"
+        },
+        {
+         "entity": "switch.cantina_camera_salumi_umidificatore_1",
+         "name": "Umidificatore 1"
+        },
+        {
+         "entity": "switch.cantina_camera_salumi_umidificatore_2",
+         "name": "Umidificatore 2"
+        }
+       ],
+       "grid_options": {
+        "columns": 12
+       }
+      },
+      {
+       "type": "history-graph",
+       "title": "Umidità assoluta (48 h)",
+       "hours_to_show": 48,
+       "entities": [
+        {
+         "entity": "sensor.salumi_umidita_assoluta_camera",
+         "name": "Camera"
+        },
+        {
+         "entity": "sensor.salumi_umidita_assoluta_cantina",
+         "name": "Cantina"
+        }
+       ],
+       "grid_options": {
+        "columns": 12
+       }
+      },
+      {
+       "type": "history-graph",
+       "title": "Relè (48 h)",
+       "hours_to_show": 48,
+       "grid_options": {
+        "columns": 12
+       },
+       "entities": [
+        {
+         "entity": "switch.cantina_camera_salumi_estrattore",
+         "name": "Estrattore"
+        },
+        {
+         "entity": "switch.cantina_camera_salumi_umidificatore_1",
+         "name": "Umidificatore 1"
+        },
+        {
+         "entity": "switch.cantina_camera_salumi_umidificatore_2",
+         "name": "Umidificatore 2"
+        },
+        {
+         "entity": "switch.cantina_camera_salumi_lampada_1",
+         "name": "Lampada 1"
+        },
+        {
+         "entity": "switch.cantina_camera_salumi_lampada_2",
+         "name": "Lampada 2"
+        },
+        {
+         "entity": "switch.cantina_camera_salumi_lampada_3",
+         "name": "Lampada 3"
+        }
+       ]
+      },
+      {
+       "type": "history-graph",
+       "title": "Esterno e cantina (72 h)",
+       "hours_to_show": 72,
+       "entities": [
+        {
+         "entity": "sensor.meteo_vignale_temperatura",
+         "name": "Esterno"
+        },
+        {
+         "entity": "sensor.shelly_h_t_cantina_temperature",
+         "name": "Cantina"
+        },
+        {
+         "entity": "sensor.cantina_camera_salumi_temperatura_camera",
+         "name": "Camera"
+        },
+        {
+         "entity": "sensor.cantina_camera_salumi_temperatura_parete",
+         "name": "Parete"
+        },
+        {
+         "entity": "sensor.cantina_camera_salumi_temperatura_pavimento",
+         "name": "Pavimento"
+        }
+       ],
+       "grid_options": {
+        "columns": 12
+       }
+      },
+      {
+       "type": "history-graph",
+       "title": "Fasi del ciclo",
+       "hours_to_show": 408,
+       "entities": [
+        {
+         "entity": "sensor.salumi_fase",
+         "name": "Fase"
+        }
+       ],
+       "grid_options": {
+        "columns": 12
        }
       }
      ]
@@ -485,83 +844,179 @@
      "cards": [
       {
        "type": "heading",
-       "heading": "Attuatori e consumi",
-       "icon": "mdi:flash"
+       "heading": "Meteo esterno",
+       "icon": "mdi:weather-partly-cloudy",
+       "badges": [
+        {
+         "type": "entity",
+         "entity": "sensor.meteo_crea_ora_misura",
+         "show_state": true,
+         "show_icon": true,
+         "icon": "mdi:clock-outline"
+        }
+       ]
       },
       {
        "type": "tile",
-       "entity": "switch.sonoff_1001f24fe4_2",
-       "name": "Stufa",
-       "icon": "mdi:radiator",
+       "entity": "sensor.meteo_vignale_temperatura",
+       "name": "Temperatura",
+       "vertical": true,
        "grid_options": {
-        "columns": 6
+        "columns": 4
        }
       },
       {
        "type": "tile",
-       "entity": "sensor.sonoff_1001f24fe4_power_2",
-       "name": "Potenza stufa",
+       "entity": "sensor.meteo_crea_umidita",
+       "name": "Umidità",
+       "vertical": true,
        "grid_options": {
-        "columns": 6
+        "columns": 4
        }
       },
       {
        "type": "tile",
-       "entity": "switch.sonoff_1001f24fe4_1",
-       "name": "Umidificatore",
-       "icon": "mdi:air-humidifier",
+       "entity": "sensor.meteo_vignale_pioggia_24_h",
+       "name": "Pioggia 24 h",
+       "vertical": true,
        "grid_options": {
-        "columns": 6
+        "columns": 4
        }
       },
       {
        "type": "tile",
-       "entity": "sensor.sonoff_1001f24fe4_power_1",
-       "name": "Potenza umidificatore",
+       "entity": "sensor.meteo_crea_vento",
+       "name": "Vento",
+       "vertical": true,
        "grid_options": {
-        "columns": 6
+        "columns": 4
        }
       },
       {
-       "type": "heading",
-       "heading": "Energia del ciclo",
-       "heading_style": "subtitle"
+       "type": "tile",
+       "entity": "sensor.meteo_crea_raffica",
+       "name": "Raffica",
+       "vertical": true,
+       "grid_options": {
+        "columns": 4
+       }
       },
       {
        "type": "tile",
-       "entity": "sensor.salumi_energia_ciclo_totale",
-       "name": "Totale ciclo",
+       "entity": "sensor.meteo_crea_provenienza_vento",
+       "name": "Da",
+       "vertical": true,
+       "grid_options": {
+        "columns": 4
+       }
+      },
+      {
+       "type": "history-graph",
+       "title": "Vento (72 h)",
+       "hours_to_show": 72,
+       "entities": [
+        {
+         "entity": "sensor.meteo_crea_vento",
+         "name": "Vento"
+        },
+        {
+         "entity": "sensor.meteo_crea_raffica",
+         "name": "Raffica"
+        }
+       ],
        "grid_options": {
         "columns": 12
        }
       },
       {
-       "type": "tile",
-       "entity": "sensor.salumi_energia_ciclo_stufa",
-       "name": "Stufa",
+       "type": "markdown",
+       "content": "<small>Stazioni ARPA Piemonte: temperatura e pioggia da **Vignale** (221 m), umidità e vento da **Crea** (385 m, in collina: più ventosa di Sala). Dati orari, circa 3 ore di ritardo.</small>",
+       "text_only": true,
        "grid_options": {
-        "columns": 6
+        "columns": 12
+       }
+      }
+     ]
+    },
+    {
+     "type": "grid",
+     "cards": [
+      {
+       "type": "heading",
+       "heading": "Supervisione Claude",
+       "icon": "mdi:robot-outline"
+      },
+      {
+       "type": "entities",
+       "entities": [
+        {
+         "entity": "input_select.salumi_supervisione",
+         "name": "Modalità"
+        },
+        {
+         "entity": "sensor.salumi_supervisione_battito",
+         "name": "Ultimo segno di vita"
+        }
+       ]
+      },
+      {
+       "type": "conditional",
+       "conditions": [
+        {
+         "condition": "state",
+         "entity": "input_text.salumi_proposta",
+         "state_not": ""
+        }
+       ],
+       "card": {
+        "type": "vertical-stack",
+        "cards": [
+         {
+          "type": "markdown",
+          "content": "**Proposta di Claude**\n\n{{ states('input_text.salumi_proposta') }}\n\n*Risposta: {{ states('input_text.salumi_risposta') }}*"
+         },
+         {
+          "type": "horizontal-stack",
+          "cards": [
+           {
+            "type": "button",
+            "name": "Approva",
+            "icon": "mdi:check",
+            "tap_action": {
+             "action": "perform-action",
+             "perform_action": "script.salumi_approva_proposta",
+             "confirmation": {
+              "text": "Approvare la proposta di Claude?"
+             }
+            }
+           },
+           {
+            "type": "button",
+            "name": "Rifiuta",
+            "icon": "mdi:close",
+            "tap_action": {
+             "action": "perform-action",
+             "perform_action": "script.salumi_rifiuta_proposta"
+            }
+           }
+          ]
+         }
+        ]
        }
       },
       {
-       "type": "tile",
-       "entity": "sensor.salumi_energia_ciclo_umidificatore",
-       "name": "Umidificatore",
-       "grid_options": {
-        "columns": 6
-       }
+       "type": "heading",
+       "heading": "Energia",
+       "icon": "mdi:lightning-bolt",
+       "heading_style": "subtitle"
       },
       {
        "type": "statistics-graph",
        "title": "Energia giornaliera",
        "entities": [
         {
-         "entity": "sensor.salumi_energia_stufa",
-         "name": "Stufa"
-        },
-        {
-         "entity": "sensor.salumi_energia_umidificatore",
-         "name": "Umidificatore"
+         "entity": "sensor.cantina_camera_salumi_energia_attuatori",
+         "name": "Attuatori"
         }
        ],
        "chart_type": "bar",
@@ -575,70 +1030,19 @@
     },
     {
      "type": "grid",
-     "column_span": 3,
+     "column_span": 2,
      "cards": [
       {
        "type": "heading",
-       "heading": "Andamento",
-       "icon": "mdi:chart-line"
+       "heading": "Tabella ciclo",
+       "icon": "mdi:table"
       },
       {
-       "type": "history-graph",
-       "title": "Temperatura (reale e obiettivo) e stufa",
-       "hours_to_show": 48,
-       "entities": [
-        {
-         "entity": "climate.salumi_stufa",
-         "name": "Stufa"
-        },
-        {
-         "entity": "sensor.shelly_h_t_cantina_temperature",
-         "name": "Cantina"
-        }
-       ],
+       "type": "markdown",
        "grid_options": {
-        "columns": 12
-       }
-      },
-      {
-       "type": "history-graph",
-       "title": "Umidità e umidificatore",
-       "hours_to_show": 48,
-       "entities": [
-        {
-         "entity": "sensor.sonda_th_umidita",
-         "name": "UR camera"
-        },
-        {
-         "entity": "sensor.shelly_h_t_cantina_humidity",
-         "name": "UR cantina"
-        },
-        {
-         "entity": "humidifier.salumi_umidita",
-         "name": "Umidificatore"
-        }
-       ],
-       "grid_options": {
-        "columns": 12
-       }
-      },
-      {
-       "type": "history-graph",
-       "title": "Umidità assoluta camera e cantina",
-       "hours_to_show": 48,
-       "entities": [
-        {
-         "entity": "sensor.salumi_umidita_assoluta_camera",
-         "name": "Camera"
-        },
-        {
-         "entity": "sensor.salumi_umidita_assoluta_cantina",
-         "name": "Cantina"
-        }
-       ],
-       "grid_options": {
-        "columns": 12
-       }
+        "columns": "full"
+       },
+       "content": "{%- set f = 'sensor.salumi_fase' -%}\n{%- set step = state_attr(f, 'step') | int(-1) -%}\n{%- set tt = state_attr(f, 'tabella_temp') or [] -%}\n{%- set ut = state_attr(f, 'tabella_ur') or [] -%}\n{%- set es = state_attr(f, 'tabella_estrazione') or [] -%}\n{%- set pre = states('input_number.salumi_ore_preriscaldo') | int(24) -%}\n{%- set prog = is_state('input_boolean.salumi_partenza_programmata_attiva', 'on') -%}\n{%- set part = state_attr('input_datetime.salumi_partenza_programmata', 'timestamp') | float(0) -%}\n{%- set attivo = is_state('input_boolean.salumi_ciclo_attivo', 'on') -%}\n{%- set inizio = state_attr('input_datetime.salumi_inizio_ciclo', 'timestamp') | float(0) -%}\n{%- set sg = states('input_number.salumi_ore_sgocciolamento') | float(12) -%}\n{%- set opg = states('input_number.salumi_ore_per_giorno') | float(24) -%}\n{%- macro quando(h) -%}\n{%- if attivo -%}{{ (inizio + h * 3600) | timestamp_custom('%d/%m %H:%M') }}{%- else -%}{{ h | round(1) | string | replace('.0', '') }} h{%- endif -%}\n{%- endmacro -%}\n{%- macro min(i, unita) -%}{{ (es[i] ~ ' ' ~ unita) if es | count > i and es[i] is not none else '—' }}{%- endmacro -%}\n{%- macro riga(n, fase, da, a, t, ur, ex) -%}\n{%- set b = '**' if n == step else '' -%}\n| {{ '▶' if n == step else '' }} | {{ b }}{{ fase }}{{ b }} | {{ b }}{{ da }}{{ b }} | {{ b }}{{ a }}{{ b }} | {{ b }}{{ t }}{{ b }} | {{ b }}{{ ur }}{{ b }} | {{ b }}{{ ex }}{{ b }} |\n{%- endmacro -%}\n**Programma: {{ state_attr(f, 'programma') }}**\n\n| | Fase | {{ 'Inizio' if attivo else 'Da' }} | {{ 'Fine' if attivo else 'A' }} | Temp | UR | Estrattore |\n|:-:|:--|:--|:--|--:|--:|--:|\n{{ riga(-2, 'Preriscaldo ' ~ pre ~ ' h', ((part - pre * 3600) | timestamp_custom('%d/%m %H:%M')) if prog and not attivo else (pre ~ ' h prima'), (part | timestamp_custom('%d/%m %H:%M')) if prog and not attivo else 'partenza', (state_attr(f, 'temp_sgocciolamento') ~ ' °C'), 'umid. spento', '—') }}\n{{ riga(0, 'Sgocciolamento', quando(0), quando(sg), (state_attr(f, 'temp_sgocciolamento') ~ ' °C'), (state_attr('sensor.salumi_fase', 'ur_sgocciolamento') | string) ~ ' %', min(0, 'min')) }}\n{%- for i in range(tt | count) %}\n{{ riga(i + 1, 'Giorno ' ~ (i + 1), quando(sg + i * opg), quando(sg + (i + 1) * opg), tt[i] ~ ' °C', ut[i] ~ ' %', min(i + 1, 'min/g')) }}\n{%- endfor %}\n\n{% if not attivo %}*Ore dalla partenza del ciclo (sgocciolamento {{ sg | round(1) | string | replace('.0', '') }} h, giorno = {{ opg | round(1) | string | replace('.0', '') }} h).*{% elif step == 16 %}**Ciclo terminato.**{% endif %}\n\n*Estrattore: stima per {{ states('input_number.salumi_kg_camera') | int(55) }} kg di salumi, cantina 7 °C / 80 %, estrattore 107 m³/h; nello sgocciolamento minuti in tutta la fase, poi minuti al giorno.*\n"
       }
      ]
     },
@@ -647,12 +1051,30 @@
      "cards": [
       {
        "type": "heading",
-       "heading": "Impostazioni test",
-       "icon": "mdi:cog",
-       "heading_style": "subtitle"
+       "heading": "Impostazioni",
+       "icon": "mdi:cog"
       },
       {
        "type": "entities",
+       "title": "Programma e stima",
+       "entities": [
+        {
+         "entity": "input_select.salumi_programma",
+         "name": "Programma (non cambiarlo a ciclo avviato)"
+        },
+        {
+         "entity": "input_number.salumi_ore_preriscaldo",
+         "name": "Ore di preriscaldo"
+        },
+        {
+         "entity": "input_number.salumi_kg_camera",
+         "name": "Kg di salumi in camera"
+        }
+       ]
+      },
+      {
+       "type": "entities",
+       "title": "Test",
        "entities": [
         {
          "entity": "input_number.salumi_ore_sgocciolamento",
@@ -671,38 +1093,96 @@
          "name": "Riapplica setpoint"
         }
        ]
-      }
-     ]
-    },
-    {
-     "type": "grid",
-     "cards": [
-      {
-       "type": "markdown",
-       "content": "{%- set f = 'sensor.salumi_fase' -%}\n{%- set step = state_attr(f, 'step') | int(-1) -%}\n{%- set tt = state_attr(f, 'tabella_temp') or [] -%}\n{%- set ut = state_attr(f, 'tabella_ur') or [] -%}\n{%- set es = state_attr(f, 'tabella_estrazione') or [] -%}\n{%- set pre = states('input_number.salumi_ore_preriscaldo') | int(24) -%}\n{%- set prog = is_state('input_boolean.salumi_partenza_programmata_attiva', 'on') -%}\n{%- set part = state_attr('input_datetime.salumi_partenza_programmata', 'timestamp') | float(0) -%}\n{%- set attivo = is_state('input_boolean.salumi_ciclo_attivo', 'on') -%}\n{%- set inizio = state_attr('input_datetime.salumi_inizio_ciclo', 'timestamp') | float(0) -%}\n{%- set sg = states('input_number.salumi_ore_sgocciolamento') | float(12) -%}\n{%- set opg = states('input_number.salumi_ore_per_giorno') | float(24) -%}\n{%- macro quando(h) -%}\n{%- if attivo -%}{{ (inizio + h * 3600) | timestamp_custom('%d/%m %H:%M') }}{%- else -%}{{ h | round(1) | string | replace('.0', '') }} h{%- endif -%}\n{%- endmacro -%}\n{%- macro min(i, unita) -%}{{ (es[i] ~ ' ' ~ unita) if es | count > i and es[i] is not none else '—' }}{%- endmacro -%}\n{%- macro riga(n, fase, da, a, t, ur, ex) -%}\n{%- set b = '**' if n == step else '' -%}\n| {{ '▶' if n == step else '' }} | {{ b }}{{ fase }}{{ b }} | {{ b }}{{ da }}{{ b }} | {{ b }}{{ a }}{{ b }} | {{ b }}{{ t }}{{ b }} | {{ b }}{{ ur }}{{ b }} | {{ b }}{{ ex }}{{ b }} |\n{%- endmacro -%}\n**Programma: {{ state_attr(f, 'programma') }}**\n\n| | Fase | {{ 'Inizio' if attivo else 'Da' }} | {{ 'Fine' if attivo else 'A' }} | Temp | UR | Estrattore |\n|:-:|:--|:--|:--|--:|--:|--:|\n{{ riga(-2, 'Preriscaldo ' ~ pre ~ ' h', ((part - pre * 3600) | timestamp_custom('%d/%m %H:%M')) if prog and not attivo else (pre ~ ' h prima'), (part | timestamp_custom('%d/%m %H:%M')) if prog and not attivo else 'partenza', (state_attr(f, 'temp_sgocciolamento') ~ ' °C'), 'umid. spento', '—') }}\n{{ riga(0, 'Sgocciolamento', quando(0), quando(sg), (state_attr(f, 'temp_sgocciolamento') ~ ' °C'), (state_attr('sensor.salumi_fase', 'ur_sgocciolamento') | string) ~ ' %', min(0, 'min')) }}\n{%- for i in range(tt | count) %}\n{{ riga(i + 1, 'Giorno ' ~ (i + 1), quando(sg + i * opg), quando(sg + (i + 1) * opg), tt[i] ~ ' °C', ut[i] ~ ' %', min(i + 1, 'min/g')) }}\n{%- endfor %}\n\n{% if not attivo %}*Ore dalla partenza del ciclo (sgocciolamento {{ sg | round(1) | string | replace('.0', '') }} h, giorno = {{ opg | round(1) | string | replace('.0', '') }} h).*{% elif step == 16 %}**Ciclo terminato.**{% endif %}\n\n*Estrattore: stima per {{ states('input_number.salumi_kg_camera') | int(55) }} kg di salumi, cantina 7 °C / 80 %, estrattore 107 m³/h; nello sgocciolamento minuti in tutta la fase, poi minuti al giorno.*\n"
       },
       {
        "type": "entities",
-       "title": "Parametri della stima",
+       "title": "Aria: ricambio, condensa, ventole",
        "entities": [
         {
-         "entity": "input_select.salumi_programma",
-         "name": "Programma (non cambiarlo a ciclo avviato)"
+         "entity": "binary_sensor.salumi_umidificazione_bloccata",
+         "name": "Umidificatore bloccato (condensa)"
         },
         {
-         "entity": "input_number.salumi_ore_preriscaldo",
-         "name": "Ore di preriscaldo"
+         "entity": "binary_sensor.salumi_dato_cantina_valido",
+         "name": "Dato cantina valido"
         },
         {
-         "entity": "input_number.salumi_kg_camera",
-         "name": "Kg di salumi in camera"
+         "type": "section",
+         "label": "Ricambio (estrattore a raffiche)"
+        },
+        {
+         "entity": "input_number.salumi_isteresi_ur_estrattore",
+         "name": "Raffica se UR sopra obiettivo di"
+        },
+        {
+         "entity": "input_number.salumi_delta_ah_min",
+         "name": "Solo se la cantina è più asciutta di"
+        },
+        {
+         "entity": "input_number.salumi_durata_raffica",
+         "name": "Durata raffica"
+        },
+        {
+         "entity": "input_number.salumi_pausa_raffica",
+         "name": "Pausa minima"
+        },
+        {
+         "type": "section",
+         "label": "Condensa"
+        },
+        {
+         "entity": "input_number.salumi_margine_estrattore",
+         "name": "Raffica se margine sotto"
+        },
+        {
+         "entity": "input_number.salumi_ur_sotto_target_max",
+         "name": "Ma non oltre punti sotto obiettivo"
+        },
+        {
+         "entity": "input_number.salumi_margine_umidificatore",
+         "name": "Umidificatore bloccato se margine sotto"
+        },
+        {
+         "type": "section",
+         "label": "Umidificazione a colpi"
+        },
+        {
+         "entity": "input_number.salumi_colpo_on",
+         "name": "Colpo (0 = acceso fisso)"
+        },
+        {
+         "entity": "input_number.salumi_colpo_pausa",
+         "name": "Pausa tra i colpi"
+        },
+        {
+         "entity": "input_number.salumi_colpi_a_secco",
+         "name": "Colpi a secco di fila"
+        },
+        {
+         "type": "section",
+         "label": "Ventole"
+        },
+        {
+         "entity": "input_number.salumi_ventole_pwm",
+         "name": "Velocità di lavoro"
+        },
+        {
+         "entity": "input_number.salumi_ventole_pwm_spinta",
+         "name": "Velocità di partenza"
+        },
+        {
+         "entity": "input_number.salumi_ventole_lavoro",
+         "name": "Minuti accese"
+        },
+        {
+         "entity": "input_number.salumi_ventole_pausa",
+         "name": "Minuti di pausa"
+        },
+        {
+         "entity": "input_number.salumi_ventole_pwm_preriscaldo",
+         "name": "Velocità in preparazione cella"
         }
        ]
-      },
-      {
-       "type": "heading",
-       "heading": "Tabella ciclo",
-       "icon": "mdi:table"
       }
      ]
     }

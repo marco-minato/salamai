@@ -63,8 +63,8 @@ umidità e sicurezze della stufa restano valide.
 | HX711 (cella 2 kg) | DOUT D1 (GPIO3), SCK D3 (GPIO5) |
 | DS18B20 parete e pavimento, stesso bus 1-Wire | D10 (GPIO10), pull-up 4,7 kΩ verso 3V3 |
 | PWM ventole, tramite modulo MOSFET A2 verso massa (uscita **invertita**), LEDC **1 kHz** (a 20 kHz il modulo è troppo lento: prova al banco del 30/10/2026) | D7 (GPIO20) |
-| Giri ventola M5 / M6 / M7 (2 impulsi a giro), pull-up interne | D0 (GPIO2) / D8 (GPIO8) / D6 (GPIO21) |
-| Libero | D9 (GPIO9, tasto BOOT) |
+| Giri ventola M5 / M6 (2 impulsi a giro), pull-up interne | D0 (GPIO2) / D8 (GPIO8) |
+| Non usati | D6 (GPIO21): filo dei giri della ventola M7 ancora collegato, ventola tolta il 23/11/2026, il firmware non lo legge · D9 (GPIO9, tasto BOOT) libero |
 
 D0 e D8 sono pin di strapping, ma l'avvio lo decide D9: con D9 alto la XIAO
 parte normalmente qualunque cosa ci sia su D0 e D8. D9 non si usa per i giri,
@@ -82,10 +82,9 @@ perché una ventola che gira lo porterebbe basso all'avvio (modalità download).
 | 0x0006 / 0x0007 | giri ventola M5 / M6 (giri/min) | U_WORD |
 | 0x0008 | PWM ventole applicato (%) | U_WORD |
 | 0x0009 | stato: bit 0 ventole in sicurezza, bit 1 HX711 valido, bit 2 parete valida, bit 3 pavimento valido | U_WORD |
-| 0x000A | giri ventola M7 (giri/min) | U_WORD |
 | 0x0010 | PWM ventole richiesto (%, 0–100), **lettura e scrittura** | U_WORD |
 
-- **Lettura**: la Waveshare legge 0x0000–0x000A ogni 15 s.
+- **Lettura**: la Waveshare legge 0x0000–0x0009 ogni 15 s (0x000A, giri della ventola M7, tolto il 23/11/2026).
 - **Ventole**: la Waveshare riscrive 0x0010 ogni 30 s anche se non cambia.
   Senza scritture per 90 s il nodo porta le ventole a `pwm_sicurezza`
   (0 %, ferme) e alza il bit 0. Il tetto `ventole_pwm_max` lo applica la
@@ -225,11 +224,17 @@ L'umidificatore parte solo se sono vere **tutte** queste condizioni:
   ("umidificazione bloccata per condensa").
 
 Comportamento:
-- **Una lampada accesa**: almeno una lampada accesa da 30 s prima e fino a
-  1 min dopo, salvo T > T_target + 1 °C.
+- **Scelta dell'umidificatore** (rev. 29/11/2026, `strategia_processo.md`
+  decisione 22; sostituisce l'alternanza giornaliera):
+  - stufa accesa → **umidificatore 1** (nebbia verso la stufa);
+  - stufa spenta → **umidificatore 2** (tubo dietro una ventola);
+  - se quello giusto è vuoto si usa l'altro;
+  - se la stufa cambia stato durante l'umidificazione, dopo 1 min si passa
+    all'altro. Una lampada accesa solo per l'umidificazione non conta come
+    "stufa accesa".
+- **Una lampada accesa** solo quando a stufa spenta lavora l'1 (il 2 è
+  vuoto), fino a 1 min dopo, salvo T > T_target + 1 °C.
 - **Ventole**: al PWM di lavoro per tutta l'umidificazione e per 1 min dopo.
-- **Alternanza**: usa l'umidificatore "preferito" (alternato ogni giorno),
-  l'altro è la riserva.
 - **Controllo di efficacia**: dopo `verifica_umid` minuti (default 10)
   l'UR deve essere salita di almeno 1 punto.
   - Se non sale e il contatore mostra la potenza "a vuoto" (serbatoio vuoto) →
@@ -287,8 +292,8 @@ Comportamento:
 ## 8. Consumi e diagnosi (contatore SDM120)
 
 - **Potenze di riferimento** come parametri, misurate nei test a vuoto:
-  lampada ~370 W, umidificatore ~22 W con acqua e 0 W a secco (misure sotto),
-  estrattore ~14 W.
+  lampada ~370 W, umidificatore ~22 W con acqua e 0 W a secco, estrattore
+  ~25 W (misure sotto).
 - **Misura delle lampade, 08/11/2026** (banco, lampade fuori dalla camera,
   SDM120, valori a regime dopo 60–90 s, fattore di potenza 0,999):
 
@@ -312,6 +317,11 @@ Comportamento:
 
   A secco il consumo del LED è sotto la soglia dell'SDM120, che segna 0 W:
   la soglia di 3 W per l'avviso "acqua finita" lo distingue bene dai 22 W.
+- **Misura dell'estrattore, 10/11/2026** (banco, collegato alla presa
+  dell'umidificatore 1, SDM120, a regime dopo 1–4 min): 24,4–25,0 W,
+  0,16 A, fattore di potenza 0,69, a 228 V. È quasi uguale
+  all'umidificatore: a stufa spenta, con l'estrattore acceso non si può
+  vedere se l'umidificatore è vuoto (il controllo riprende quando si spegne).
 - **A ogni manovra**: dopo 5 s la variazione di potenza deve stare entro
   ±30 % di quella attesa. Altrimenti allarme "lampada bruciata" o "carico che
   non si accende".
@@ -332,7 +342,7 @@ Comportamento:
 | Contattore incollato, lampada bruciata, calore non comandato | Allarme (l'antiribaltamento resta l'unica sicurezza meccanica, per scelta) |
 | Conflitto di condensa (6.2 bis) | Ricambio fermo al limite di UR, allarme |
 | Margine di condensa < 0 °C per > 30 min | Allarme (la parete sta condensando) |
-| Ventola ferma (giri < 100 con PWM ≥ 20 % per > 1 min) | Allarme; l'umidificatore si blocca se sono ferme tutte e tre |
+| Ventola ferma (giri < 100 con PWM ≥ 20 % per > 1 min) | Allarme; l'umidificatore si blocca se sono ferme tutte e due |
 | Dato della cantina (Shelly) assente o più vecchio di 3 h | Ricambi a tempo, allarme |
 | Sonda di parete o di pavimento senza risposta | Si usa l'altra, allarme |
 | Nodo in camera fermo (battito fermo da 60 s) | Allarme. Il ciclo continua; senza superfici l'umidificatore resta bloccato (§6.3), il peso non si registra. Ventole: il nodo le porta a `pwm_sicurezza` da solo |
@@ -397,3 +407,26 @@ Zanotti), T e UR della cantina dallo Shelly H&T (unica fonte).
   notifiche, calo atteso e stima dell'estrattore.
 - Prima della stagione: test a camera vuota (vedi `strategia_processo.md`),
   poi un ciclo accelerato completo con la supervisione di Claude attiva.
+- **Passo intermedio (29/11/2026, per il collaudo):** §6.2–6.4 sono scritte in
+  HA, in `packages/salumi_aria.yaml`. Parametri come `input_number.salumi_*`,
+  regolabili da dashboard. Passano nel firmware dopo il collaudo, con le
+  soglie tarate. Differenze rispetto a queste specifiche:
+  - **soglie di condensa più morbide**: ricambio per condensa sotto 1,0 °C
+    (non 2), fino a 3 punti sotto l'obiettivo (non 5); umidificatore bloccato
+    sotto 0,5 °C, riparte a 1,0 °C. Il 29/11 la sonda di parete in basso
+    segnava −1,5 °C senza condensa visibile: la misura è prudente;
+  - **niente tetto di minuti all'ora** per l'estrattore: lo fissano durata e
+    pausa (3 + 7 min → al massimo 18 min all'ora);
+  - **umidificatori**: scelta per stato della stufa come in §6.3; la lampada
+    si accende insieme all'1, non 30 s prima;
+  - **ventole**:
+    - al 10 % non partono, quindi partenza a spinta al 30 % per 10 s;
+    - nuova spinta se una scende sotto 80 giri per 2 min, poi avviso;
+    - lavoro al 30 % (decisione 23; al 15 % la ventola 1 rallenta fino a
+      fermarsi).
+  - **umidificazione a colpi** (decisione 22): 1 min acceso, 4 min fermo
+    (`salumi_colpo_on`, `salumi_colpo_pausa`; 0 = acceso fisso). Decide
+    l'igrostato, i colpi lo spezzettano. Un colpo senza assorbimento conta
+    come a secco; l'umidificatore è vuoto al secondo colpo a secco di fila.
+    Dopo un riavvio di HA la prima accensione aspetta la pausa;
+  - **estrattore**: la stima dei minuti usa 55 m³/h misurati (decisione 24).

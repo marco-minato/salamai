@@ -73,7 +73,7 @@ def sname(nm,i): return f"Wago {WTITLE[nm]} foro {i+1}"
 
 # ---------------- pressacavi e cavi
 YS=128; YG=H-4
-GLAB={"W5":"W5 Cat5e da X6","M5":"M5 ventola","M6":"M6 ventola","M7":"M7 ventola"}
+GLAB={"W5":"W5 Cat5e da X6","M5":"M5 ventola","M6":"M6 ventola","M7":"M7 (tolta)"}
 SPLIT={}
 for nm,xs in CHAN.items():
     cx=sum(xs)/len(xs); SPLIT[nm]=cx
@@ -128,7 +128,7 @@ place_routes()
 # riquadro di lettura
 BX=MX+MW+8
 rect(BX,8,W-BX-6,40,"","fillColor=#ffffff;strokeColor=#999999;")
-text(BX+2,9,W-BX-10,38,"<b>Come si legge</b><br>W5 verde → A2 PWM; bianco-verde → A2 GND (morsetti a vite, niente Wago).<br>A2 OUT− → Wago PWM: tira a massa il filo PWM delle 3 ventole.<br>Prolunghe ventole (fili neri, il n. 1 ha la riga): 1 GND → 0 V; 2 → +12 V; 3 giri → Wago giri; 4 → Wago PWM.<br>W5 bianco-arancio: di riserva, isolalo. Wago PWM: foro 5 libero.",5.5)
+text(BX+2,9,W-BX-10,38,"<b>Come si legge</b><br>W5 verde → A2 PWM; bianco-verde → A2 GND (morsetti a vite, niente Wago).<br>A2 OUT− → Wago PWM: tira a massa il filo PWM delle ventole (M7 tolta il 23/11/2026, connettore libero).<br>Prolunghe ventole (fili neri, il n. 1 ha la riga): 1 GND → 0 V; 2 → +12 V; 3 giri → Wago giri; 4 → Wago PWM.<br>W5 bianco-arancio: di riserva, isolalo. Wago PWM: foro 5 libero.",5.5)
 
 # ---------------- reti
 par={}

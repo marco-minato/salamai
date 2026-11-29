@@ -5,6 +5,7 @@
   fine_turno ESITO          il runner registra la fine di un controllo
   stato                     situazione attuale della camera (JSON)
   storia ORE [PASSO_MIN]    andamento aggregato delle ultime ORE (JSON)
+  registro ORE              raffiche, colpi, blocchi, ventole e avvisi delle ultime ORE (JSON)
   foto                      archivia le foto nuove e le elenca (JSON)
   avviso TITOLO TESTO [P]   avviso Pushover (non richiede un'altra analisi)
   proposta TESTO            proposta in attesa di approvazione in dashboard
@@ -12,6 +13,7 @@
   imposta ENTITA VALORE MOTIVO
                             cambia un parametro consentito (solo modalità attiva)
 """
+import csv
 import json
 import os
 import re
@@ -21,6 +23,11 @@ import time
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
+
+# Ora italiana anche se manca il database dei fusi (il 19/10 l'ora era in UTC)
+os.environ["TZ"] = ("Europe/Rome" if os.path.exists("/usr/share/zoneinfo/Europe/Rome")
+                    else "CET-1CEST,M3.5.0,M10.5.0/3")
+time.tzset()
 
 DIR = os.path.dirname(os.path.abspath(__file__))
 STATO = os.path.join(DIR, "stato")
@@ -152,12 +159,47 @@ ENTITA_STATO = {
     "supervisione": "input_select.salumi_supervisione",
     "proposta": "input_text.salumi_proposta",
     "risposta": "input_text.salumi_risposta",
+    # Condensa (margine = superficie più fredda - rugiada; sonda di parete in
+    # basso, nel punto più freddo: misura prudente)
+    "margine_condensa": "sensor.cantina_camera_salumi_margine_di_condensa",
+    "t_parete": "sensor.cantina_camera_salumi_temperatura_parete",
+    "t_pavimento": "sensor.cantina_camera_salumi_temperatura_pavimento",
+    "umidificazione_bloccata": "binary_sensor.salumi_umidificazione_bloccata",
+    "dato_cantina_valido": "binary_sensor.salumi_dato_cantina_valido",
+    # Umidificatori: 2 = tubo dietro le ventole (stufa spenta), 1 = verso la stufa
+    "umidificatore_1": "switch.cantina_camera_salumi_umidificatore_1",
+    "umidificatore_2": "switch.cantina_camera_salumi_umidificatore_2",
+    "umidificatore_1_vuoto": "input_boolean.salumi_umidificatore_1_vuoto",
+    "umidificatore_2_vuoto": "input_boolean.salumi_umidificatore_2_vuoto",
+    "colpi_a_secco": "input_number.salumi_colpi_a_secco",
+    "lampada_per_umidificare": "input_boolean.salumi_lampada_per_umidificare",
+    # Ventole di ricircolo
+    "ventole": "fan.cantina_camera_salumi_ventole_ricircolo",
+    "giri_ventola_1": "sensor.cantina_camera_salumi_giri_ventola_1",
+    "giri_ventola_2": "sensor.cantina_camera_salumi_giri_ventola_2",
+    "ventole_in_sicurezza": "binary_sensor.cantina_camera_salumi_ventole_in_sicurezza",
+}
+# Parametri delle automazioni di HA (salumi_aria.yaml): solo lettura per Claude
+PARAMETRI_ARIA = {
+    "ricambio_sopra_obiettivo_ur": "input_number.salumi_isteresi_ur_estrattore",
+    "ricambio_delta_ah_min": "input_number.salumi_delta_ah_min",
+    "raffica_min": "input_number.salumi_durata_raffica",
+    "pausa_raffica_min": "input_number.salumi_pausa_raffica",
+    "ricambio_condensa_se_margine_sotto": "input_number.salumi_margine_estrattore",
+    "ricambio_condensa_max_punti_sotto_obiettivo": "input_number.salumi_ur_sotto_target_max",
+    "umidificatore_bloccato_se_margine_sotto": "input_number.salumi_margine_umidificatore",
+    "colpo_umidificatore_min": "input_number.salumi_colpo_on",
+    "pausa_tra_colpi_min": "input_number.salumi_colpo_pausa",
+    "ventole_pwm_lavoro": "input_number.salumi_ventole_pwm",
+    "ventole_lavoro_min": "input_number.salumi_ventole_lavoro",
+    "ventole_pausa_min": "input_number.salumi_ventole_pausa",
 }
 ATTR = {
     "fase": ["step", "temp_target", "ur_target", "correzione_ur", "fine_fase", "ore_trascorse",
              "ur_sgocciolamento", "tabella_temp", "tabella_ur", "tabella_estrazione"],
     "stufa": ["temperature", "current_temperature", "hvac_action"],
     "umidificatore": ["humidity", "current_humidity", "action"],
+    "ventole": ["percentage"],
 }
 
 
@@ -172,6 +214,7 @@ def stato():
         for a in ATTR.get(k, []):
             v[a] = s["attributes"].get(a)
         out[k] = v
+    out["parametri_aria"] = {k: val(e) for k, e in PARAMETRI_ARIA.items()}
     out["ultimo_turno"] = leggi("ultimo_turno.json")
     out["modifiche_recenti"] = leggi("modifiche.json", [])[-10:]
     print(json.dumps(out, ensure_ascii=False, indent=1))
@@ -186,9 +229,15 @@ def storia(ore, passo=15):
                  "UR_cantina": "sensor.shelly_h_t_cantina_humidity",
                  "AH_camera": "sensor.salumi_umidita_assoluta_camera",
                  "AH_cantina": "sensor.salumi_umidita_assoluta_cantina",
+                 "margine": "sensor.cantina_camera_salumi_margine_di_condensa",
+                 "T_parete": "sensor.cantina_camera_salumi_temperatura_parete",
                  "peso": "sensor.salumi_peso"}
+    # Frazione del passo in cui era acceso. Con i colpi (1 min su 5)
+    # l'umidificatore arriva al massimo a 0,2 anche lavorando sempre.
     onoff = {"stufa_on": "binary_sensor.salumi_stufa_accesa", "umid_on": "switch.salumi_umidificatore",
-             "estrattore_on": "switch.cantina_camera_salumi_estrattore"}
+             "estrattore_on": "switch.cantina_camera_salumi_estrattore",
+             "ventole_on": "fan.cantina_camera_salumi_ventole_ricircolo",
+             "bloccato_on": "binary_sensor.salumi_umidificazione_bloccata"}
     ids = ",".join(list(numeriche.values()) + list(onoff.values()) + ["sensor.salumi_fase"])
     q = urllib.parse.urlencode({"filter_entity_id": ids, "end_time": fine.isoformat()})
     dati = api(f"/history/period/{urllib.parse.quote(inizio.isoformat())}?{q}")
@@ -240,6 +289,59 @@ def storia(ore, passo=15):
             righe[i]["T_target"] = att["attributes"].get("temp_target")
             righe[i]["UR_target"] = att["attributes"].get("ur_target")
     print(json.dumps({"passo_min": passo, "righe": righe}, ensure_ascii=False))
+
+
+def registro(ore):
+    """Cosa hanno fatto le automazioni di HA: raffiche (con motivo e portata),
+    blocchi anticondensa, colpi di umidificatore, ventole, vuoti, avvisi."""
+    ore = float(ore)
+    fine = datetime.now(timezone.utc)
+    inizio = fine - timedelta(hours=ore)
+    q = urllib.parse.urlencode({"end_time": fine.isoformat()})
+    dati = api(f"/logbook/{urllib.parse.quote(inizio.isoformat())}?{q}") or []
+
+    def ora(x):
+        try:
+            return datetime.fromisoformat(x).astimezone().strftime("%d/%m %H:%M")
+        except Exception:
+            return x
+
+    messaggi, cambi = [], []
+    colpi = {"1": 0, "2": 0}
+    seguiti = {
+        "switch.cantina_camera_salumi_estrattore", "binary_sensor.salumi_umidificazione_bloccata",
+        "input_boolean.salumi_umidificatore_1_vuoto", "input_boolean.salumi_umidificatore_2_vuoto",
+        "input_boolean.salumi_lampada_per_umidificare", "binary_sensor.cantina_camera_salumi_ventole_in_sicurezza",
+        "input_select.salumi_umidificatore_in_uso", "input_number.salumi_correzione_ur",
+    }
+    for x in dati:
+        e = x.get("entity_id") or ""
+        nome = x.get("name") or ""
+        if x.get("message") and nome in ("Salumi ricambio", "Salumi anticondensa"):
+            messaggi.append({"ora": ora(x.get("when")), "chi": nome, "testo": x["message"]})
+        elif e in ("switch.cantina_camera_salumi_umidificatore_1", "switch.cantina_camera_salumi_umidificatore_2") \
+                and x.get("state") == "on":
+            colpi[e[-1]] += 1
+        elif e in seguiti and "state" in x:
+            cambi.append({"ora": ora(x.get("when")), "entita": e, "stato": x["state"]})
+        elif e == "fan.cantina_camera_salumi_ventole_ricircolo" and "state" in x:
+            cambi.append({"ora": ora(x.get("when")), "entita": e, "stato": x["state"]})
+
+    avvisi = []
+    path = os.path.join(SHARE, cartella_ciclo(), "avvisi.csv")
+    if os.path.exists(path):
+        with open(path, newline="", encoding="utf-8") as f:
+            for r in csv.DictReader(f):
+                try:
+                    t = datetime.fromisoformat(r["ora"]).astimezone()
+                except Exception:
+                    continue
+                if t >= inizio:
+                    avvisi.append({"ora": t.strftime("%d/%m %H:%M"), "titolo": r.get("titolo"),
+                                   "messaggio": r.get("messaggio")})
+    print(json.dumps({"ore": ore, "messaggi_automazioni": messaggi[-60:],
+                      "accensioni_umidificatore": colpi, "cambi": cambi[-80:],
+                      "avvisi_ha": avvisi[-30:]}, ensure_ascii=False, indent=1))
 
 
 # --- foto -------------------------------------------------------------------
@@ -314,6 +416,7 @@ if __name__ == "__main__":
     if not a:
         sys.exit(__doc__)
     cmd, args = a[0], a[1:]
-    {"turno": turno, "fine_turno": fine_turno, "stato": stato, "storia": storia, "foto": foto,
+    {"turno": turno, "fine_turno": fine_turno, "stato": stato, "storia": storia, "registro": registro,
+     "foto": foto,
      "avviso": avviso, "proposta": proposta, "proposta_chiudi": proposta_chiudi,
      "imposta": imposta}[cmd](*args)

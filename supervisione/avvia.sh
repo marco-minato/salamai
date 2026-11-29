@@ -1,9 +1,16 @@
 #!/bin/sh
-# Avvia la supervisione (lanciare con: sh avvia.sh): salva l'ambiente per crond, installa la riga di cron
+# Avvia la supervisione (lanciare con: sh avvia.sh): salva l'ambiente per crond, scrive la riga di cron
 # (giro.sh ogni 5 min) e avvia crond. Da rilanciare dopo ogni riavvio
 # dell'add-on Claude Code (HA avvisa con "supervisione ferma").
+#
+# Dal 29/11/2026 l'add-on non lascia scrivere in /var/spool/cron (anche con
+# "!"): crond usa una sua cartella in stato/cron (-c). Un solo crond alla
+# volta, garantito dal lock stato/crond.lock (senza /proc non c'è pgrep).
 
 DIR=/homeassistant/salumi/supervisione
+CRON=$DIR/stato/cron
+LOCK=$DIR/stato/crond.lock
+LOGCRON=/share/salumi/crond.log
 RIGA="*/5 * * * * /bin/sh $DIR/giro.sh >/dev/null 2>&1"
 
 if [ ! -x /usr/local/bin/claude ]; then
@@ -15,7 +22,7 @@ if [ -z "$SUPERVISOR_TOKEN" ]; then
   exit 1
 fi
 
-mkdir -p "$DIR/stato" /share/salumi
+mkdir -p "$DIR/stato" "$CRON" /share/salumi
 umask 077
 cat > "$DIR/stato/ambiente" <<EOF
 SUPERVISOR_TOKEN='$SUPERVISOR_TOKEN'
@@ -24,9 +31,19 @@ export SUPERVISOR_TOKEN PATH
 EOF
 chmod +x "$DIR/giro.sh"
 
-( crontab -l 2>/dev/null | grep -v "$DIR/giro.sh"; echo "$RIGA" ) | crontab -
-pgrep -x crond >/dev/null || crond
+echo "$RIGA" > "$CRON/root" || { echo "ERRORE: non riesco a scrivere $CRON/root" >&2; exit 1; }
+# crond rilegge la cartella quando trova cron.update
+echo root > "$CRON/cron.update"
 
-echo "Supervisione avviata:"
-crontab -l | grep "$DIR/giro.sh"
-pgrep -x crond >/dev/null && echo "crond attivo" || echo "ATTENZIONE: crond non attivo"
+if flock -n "$LOCK" true; then
+  nohup flock -n "$LOCK" crond -f -c "$CRON" -L "$LOGCRON" >/dev/null 2>&1 &
+  sleep 2
+fi
+
+echo "Riga di cron:"
+cat "$CRON/root"
+if flock -n "$LOCK" true; then
+  echo "ATTENZIONE: crond non attivo (vedi $LOGCRON)"
+  exit 1
+fi
+echo "crond attivo"
