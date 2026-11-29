@@ -475,6 +475,15 @@
        }
       },
       {
+       "type": "tile",
+       "entity": "binary_sensor.salumi_umidificazione_bloccata",
+       "name": "Blocco anticondensa",
+       "icon": "mdi:water-off",
+       "grid_options": {
+        "columns": 12
+       }
+      },
+      {
        "type": "glance",
        "title": "Umidificatori",
        "show_name": true,
@@ -1082,6 +1091,96 @@
         {
          "entity": "script.salumi_applica_setpoint",
          "name": "Riapplica setpoint"
+        }
+       ]
+      },
+      {
+       "type": "entities",
+       "title": "Aria: ricambio, condensa, ventole",
+       "entities": [
+        {
+         "entity": "binary_sensor.salumi_umidificazione_bloccata",
+         "name": "Umidificatore bloccato (condensa)"
+        },
+        {
+         "entity": "binary_sensor.salumi_dato_cantina_valido",
+         "name": "Dato cantina valido"
+        },
+        {
+         "type": "section",
+         "label": "Ricambio (estrattore a raffiche)"
+        },
+        {
+         "entity": "input_number.salumi_isteresi_ur_estrattore",
+         "name": "Raffica se UR sopra obiettivo di"
+        },
+        {
+         "entity": "input_number.salumi_delta_ah_min",
+         "name": "Solo se la cantina è più asciutta di"
+        },
+        {
+         "entity": "input_number.salumi_durata_raffica",
+         "name": "Durata raffica"
+        },
+        {
+         "entity": "input_number.salumi_pausa_raffica",
+         "name": "Pausa minima"
+        },
+        {
+         "type": "section",
+         "label": "Condensa"
+        },
+        {
+         "entity": "input_number.salumi_margine_estrattore",
+         "name": "Raffica se margine sotto"
+        },
+        {
+         "entity": "input_number.salumi_ur_sotto_target_max",
+         "name": "Ma non oltre punti sotto obiettivo"
+        },
+        {
+         "entity": "input_number.salumi_margine_umidificatore",
+         "name": "Umidificatore bloccato se margine sotto"
+        },
+        {
+         "type": "section",
+         "label": "Umidificazione a colpi"
+        },
+        {
+         "entity": "input_number.salumi_colpo_on",
+         "name": "Colpo (0 = acceso fisso)"
+        },
+        {
+         "entity": "input_number.salumi_colpo_pausa",
+         "name": "Pausa tra i colpi"
+        },
+        {
+         "entity": "input_number.salumi_colpi_a_secco",
+         "name": "Colpi a secco di fila"
+        },
+        {
+         "type": "section",
+         "label": "Ventole"
+        },
+        {
+         "entity": "input_number.salumi_ventole_pwm",
+         "name": "Velocità di lavoro"
+        },
+        {
+         "entity": "input_number.salumi_ventole_pwm_spinta",
+         "name": "Velocità di partenza"
+        },
+        {
+         "entity": "input_number.salumi_ventole_lavoro",
+         "name": "Minuti accese"
+        },
+        {
+         "entity": "input_number.salumi_ventole_pausa",
+         "name": "Minuti di pausa"
+        },
+        {
+         "entity": "input_number.salumi_ventole_pwm_preriscaldo",
+         "name": "Velocità in preparazione cella"
         }
        ]
       }

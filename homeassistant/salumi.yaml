@@ -8,8 +8,10 @@
 #               lampade 1-3): HA imposta solo modo e obiettivo, il controllo è
 #               sulla scheda e continua anche senza HA.
 # Umidità:      igrostato di HA su switch.salumi_umidificatore, che accende
-#               l'umidificatore 1 o 2 scelto in input_select.salumi_umidificatore_in_uso.
+#               il 2 (tubo dietro una ventola) a stufa spenta e l'1 (nebbia verso
+#               la stufa) a stufa accesa, e lo segna in input_select.salumi_umidificatore_in_uso.
 #               Quando quello in uso resta senz'acqua si passa all'altro da soli.
+# Aria:         ricambi, anticondensa e ventole in salumi_aria.yaml.
 # Consumi:      contatore SDM120 della Waveshare (tutti gli attuatori insieme).
 # Dal 07/11/2026; prima stufa e umidificatore erano su un Sonoff DUALR3.
 # Passo intermedio: la logica del ciclo resta qui finché non passa nel
@@ -235,6 +237,25 @@ template:
           {% set t = states('sensor.shelly_h_t_cantina_temperature') | float %}
           {% set rh = states('sensor.shelly_h_t_cantina_humidity') | float %}
           {{ (6.112 * e ** (17.67 * t / (t + 243.5)) * rh * 2.1674 / (273.15 + t)) | round(2) }}
+      # Umidità obiettivo dell'umidificatore, come linea per i grafici
+      # (il grafico dell'entità humidifier ripete l'UR camera e confonde la legenda).
+      # Vuota quando l'umidificatore è spento.
+      - name: Salumi UR obiettivo
+        unique_id: salumi_ur_obiettivo
+        unit_of_measurement: "%"
+        state_class: measurement
+        icon: mdi:water-percent
+        availability: "{{ is_state('humidifier.salumi_umidita', 'on') }}"
+        state: "{{ state_attr('humidifier.salumi_umidita', 'humidity') | float(0) }}"
+      # Stessa cosa per la stufa: temperatura obiettivo, vuota a stufa spenta.
+      - name: Salumi temperatura obiettivo
+        unique_id: salumi_temperatura_obiettivo
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        icon: mdi:thermometer-check
+        availability: "{{ is_state('climate.cantina_camera_salumi_stufa', 'heat') }}"
+        state: "{{ state_attr('climate.cantina_camera_salumi_stufa', 'temperature') | float(0) }}"
       # --- Calo peso -----------------------------------------------------------
       # Peso del salame campione: bilancia HX711 sul nodo in camera, in grammi dalla Waveshare.
       - name: Salumi peso
@@ -314,6 +335,9 @@ template:
 
   # Umidificatore dell'igrostato: accende quello scelto in "umidificatore in uso",
   # spegne sempre tutti e due. Sulla Waveshare un umidificatore spegne l'estrattore.
+  # Non si accende con l'anticondensa attiva, durante una raffica di estrattore
+  # o nella pausa tra due colpi (salumi_aria.yaml): l'igrostato vede
+  # l'interruttore spento e riprova da solo.
   - switch:
       - name: Salumi umidificatore
         unique_id: salumi_umidificatore
@@ -323,6 +347,37 @@ template:
           {{ is_state('switch.cantina_camera_salumi_umidificatore_1', 'on')
              or is_state('switch.cantina_camera_salumi_umidificatore_2', 'on') }}
         turn_on:
+          - if: >
+              {{ is_state('binary_sensor.salumi_umidificazione_bloccata', 'on')
+                 or is_state('switch.cantina_camera_salumi_estrattore', 'on') }}
+            then:
+              - stop: bloccato
+          # Umidificazione a colpi (salumi_aria.yaml): nella pausa non riparte
+          - if: >
+              {{ states('input_number.salumi_colpo_on') | float(0) > 0
+                 and is_state('switch.salumi_umidificatore', 'off')
+                 and (now() - states.switch.salumi_umidificatore.last_changed).total_seconds()
+                     < states('input_number.salumi_colpo_pausa') | float(4) * 60 - 5 }}
+            then:
+              - stop: pausa tra i colpi
+          # Dal 29/11: il 2 ha il tubo dietro una ventola (stufa spenta, lo spargono
+          # le ventole), l'1 manda la nebbia verso la stufa (stufa accesa, la
+          # porta su la corrente calda). Se quello giusto è vuoto si usa l'altro;
+          # se sono vuoti tutti e due resta la scelta dell'automazione "vuoto".
+          - variables:
+              giusto: "{{ '1' if is_state('binary_sensor.salumi_stufa_accesa', 'on') else '2' }}"
+              altro: "{{ '1' if giusto == '2' else '2' }}"
+              scelto: >
+                {% if is_state('input_boolean.salumi_umidificatore_' ~ giusto ~ '_vuoto', 'off') %}{{ giusto }}
+                {% elif is_state('input_boolean.salumi_umidificatore_' ~ altro ~ '_vuoto', 'off') %}{{ altro }}
+                {% else %}{{ states('input_select.salumi_umidificatore_in_uso') }}{% endif %}
+          - if: "{{ states('input_select.salumi_umidificatore_in_uso') != scelto | trim }}"
+            then:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.salumi_umidificatore_in_uso
+                data:
+                  option: "{{ scelto | trim }}"
           - action: switch.turn_off
             target:
               entity_id: >
@@ -399,7 +454,8 @@ template:
           # giorni: minuti al giorno). Acqua persa dai salumi secondo la curva del
           # calo atteso (2,9 * giorni^0,631 %), tolta tutta col ricambio d'aria:
           # minuti = acqua / (umid. assoluta camera - cantina) / portata.
-          # Cantina di progetto 7 °C / 80 % = 6,2 g/m³; estrattore 107 m³/h.
+          # Cantina di progetto 7 °C / 80 % = 6,2 g/m³; estrattore 55 m³/h
+          # (misurato a camera chiusa il 29/11/2026; 107 m³/h è a bocca libera).
           tabella_estrazione: >
             {% set kg = states('input_number.salumi_kg_camera') | float(55) %}
             {% set g0 = (states('input_number.salumi_ore_sgocciolamento') | float(12)) / 24 %}
@@ -410,7 +466,7 @@ template:
               {% set ah = 6.112 * e ** (17.67 * t / (t + 243.5)) * u * 2.1674 / (273.15 + t) %}
               {% set acqua = kg * 10 * 2.9 * (b ** 0.631 - a ** 0.631) %}
               {% set d = ah - 6.2 %}
-              {% set ns.out = ns.out + [((acqua / d / 107 * 60) | round(0) | int) if d > 0.5 else none] %}
+              {% set ns.out = ns.out + [((acqua / d / 55 * 60) | round(0) | int) if d > 0.5 else none] %}
             {% endfor %}
             {{ ns.out }}
           attivo: "{{ is_state('input_boolean.salumi_ciclo_attivo', 'on') }}"
@@ -456,6 +512,92 @@ template:
           temp_sgocciolamento: "{{ t_sg }}"
           programma: "{{ states('input_select.salumi_programma') }}"
           tabella_estrazione: "{{ tabella_estrazione }}"
+
+# Meteo esterno dalle stazioni ARPA Piemonte (API realtime gratuita, senza chiave:
+# https://utility.arpa.piemonte.it/api_realtime/docs). Dati orari con ~3 h di
+# ritardo; si chiedono le ultime 8 ore e si prende l'ultima misura valida.
+#   211 Crea (Serralunga di Crea, 385 m, 6,7 km): temperatura e umidità
+#   175 Vignale Monferrato (221 m, 7,4 km, quota simile a Sala): temperatura e pioggia
+rest:
+  - resource_template: >-
+      https://utility.arpa.piemonte.it/api_realtime/data_pie?station_code=211&date_from={{ (now() - timedelta(hours=8)).strftime('%Y-%m-%dT%H:%M') }}
+    scan_interval: 1800
+    timeout: 30
+    sensor:
+      - name: Meteo Crea temperatura
+        unique_id: meteo_arpa_crea_temperatura
+        device_class: temperature
+        state_class: measurement
+        unit_of_measurement: "°C"
+        availability: "{{ value_json.data | default([]) | selectattr('air_temperature', 'ne', none) | list | count > 0 }}"
+        value_template: "{{ (value_json.data | selectattr('air_temperature', 'ne', none) | list | last).air_temperature }}"
+      - name: Meteo Crea umidità
+        unique_id: meteo_arpa_crea_umidita
+        device_class: humidity
+        state_class: measurement
+        unit_of_measurement: "%"
+        availability: "{{ value_json.data | default([]) | selectattr('humidity', 'ne', none) | list | count > 0 }}"
+        value_template: "{{ (value_json.data | selectattr('humidity', 'ne', none) | list | last).humidity }}"
+      # Vento: m/s (HA può mostrarlo in km/h), direzione di provenienza in gradi
+      # (0 nord, 90 est). Valori campionati allo scoccare dell'ora; la raffica è
+      # il massimo dell'ora.
+      - name: Meteo Crea vento
+        unique_id: meteo_arpa_crea_vento
+        device_class: wind_speed
+        state_class: measurement
+        unit_of_measurement: "m/s"
+        availability: "{{ value_json.data | default([]) | selectattr('wind', 'ne', none) | list | count > 0 }}"
+        value_template: "{{ (value_json.data | selectattr('wind', 'ne', none) | list | last).wind }}"
+      - name: Meteo Crea raffica
+        unique_id: meteo_arpa_crea_raffica
+        device_class: wind_speed
+        state_class: measurement
+        unit_of_measurement: "m/s"
+        availability: "{{ value_json.data | default([]) | selectattr('gust_of_wind', 'ne', none) | list | count > 0 }}"
+        value_template: "{{ (value_json.data | selectattr('gust_of_wind', 'ne', none) | list | last).gust_of_wind }}"
+      - name: Meteo Crea direzione vento
+        unique_id: meteo_arpa_crea_direzione_vento
+        device_class: wind_direction
+        state_class: measurement_angle
+        unit_of_measurement: "°"
+        availability: "{{ value_json.data | default([]) | selectattr('wind_direction', 'ne', none) | list | count > 0 }}"
+        value_template: "{{ (value_json.data | selectattr('wind_direction', 'ne', none) | list | last).wind_direction }}"
+      - name: Meteo Crea provenienza vento
+        unique_id: meteo_arpa_crea_provenienza_vento
+        icon: mdi:compass-outline
+        availability: "{{ value_json.data | default([]) | selectattr('wind_direction', 'ne', none) | list | count > 0 }}"
+        value_template: >-
+          {% set g = (value_json.data | selectattr('wind_direction', 'ne', none) | list | last).wind_direction %}
+          {{ ['N','NE','E','SE','S','SO','O','NO'][((g + 22.5) // 45) | int % 8] }}
+      - name: Meteo Crea ora misura
+        unique_id: meteo_arpa_crea_ora_misura
+        device_class: timestamp
+        availability: "{{ value_json.data | default([]) | count > 0 }}"
+        value_template: "{{ (value_json.data | last).date }}"
+  - resource_template: >-
+      https://utility.arpa.piemonte.it/api_realtime/data_pie?station_code=175&date_from={{ (now() - timedelta(hours=8)).strftime('%Y-%m-%dT%H:%M') }}
+    scan_interval: 1800
+    timeout: 30
+    sensor:
+      - name: Meteo Vignale temperatura
+        unique_id: meteo_arpa_vignale_temperatura
+        device_class: temperature
+        state_class: measurement
+        unit_of_measurement: "°C"
+        availability: "{{ value_json.data | default([]) | selectattr('air_temperature', 'ne', none) | list | count > 0 }}"
+        value_template: "{{ (value_json.data | selectattr('air_temperature', 'ne', none) | list | last).air_temperature }}"
+      - name: Meteo Vignale pioggia 24 h
+        unique_id: meteo_arpa_vignale_pioggia_24h
+        device_class: precipitation
+        state_class: measurement
+        unit_of_measurement: "mm"
+        availability: "{{ value_json.data | default([]) | selectattr('cum_rain_24h', 'ne', none) | list | count > 0 }}"
+        value_template: "{{ (value_json.data | selectattr('cum_rain_24h', 'ne', none) | list | last).cum_rain_24h }}"
+      - name: Meteo Vignale ora misura
+        unique_id: meteo_arpa_vignale_ora_misura
+        device_class: timestamp
+        availability: "{{ value_json.data | default([]) | count > 0 }}"
+        value_template: "{{ (value_json.data | last).date }}"
 
 # Archivio su file in /share/salumi/<cartella>/ (vedi salumi/salumi_log.py)
 command_line:
@@ -755,6 +897,22 @@ script:
             - input_boolean.salumi_ciclo_attivo
             - input_boolean.salumi_preparazione
             - input_boolean.salumi_cella_pronta
+      # Estrattore e ventole li comanda salumi_aria.yaml solo a ciclo avviato:
+      # a ciclo fermo resterebbero come sono
+      - action: automation.turn_off
+        target:
+          entity_id: automation.salumi_ricambio_aria_estrattore
+        data:
+          stop_actions: true
+      - action: automation.turn_on
+        target:
+          entity_id: automation.salumi_ricambio_aria_estrattore
+      - action: switch.turn_off
+        target:
+          entity_id: switch.cantina_camera_salumi_estrattore
+      - action: script.salumi_ventole_imposta
+        data:
+          pct: 0
 
   salumi_fase_successiva:
     alias: Salumi - passa alla fase successiva
@@ -1058,7 +1216,7 @@ automation:
   - id: salumi_controllo_assorbimento
     alias: Salumi - controllo assorbimento
     mode: queued
-    # Un solo contatore per tutti gli attuatori (lampade ~400 W l'una, estrattore ~14 W)
+    # Un solo contatore per tutti gli attuatori (lampade ~400 W l'una, estrattore ~25 W a velocità bassa)
     triggers:
       - trigger: template
         value_template: "{{ is_state('binary_sensor.salumi_stufa_accesa', 'on') and states('sensor.cantina_camera_salumi_potenza_attuatori') | float(999) < 50 }}"
@@ -1109,8 +1267,10 @@ automation:
       - trigger: template
         value_template: >
           {{ is_state('switch.salumi_umidificatore', 'on') and is_state('binary_sensor.salumi_stufa_accesa', 'off')
+             and is_state('switch.cantina_camera_salumi_estrattore', 'off')
              and states('sensor.cantina_camera_salumi_potenza_attuatori') | float(0) > 10 }}
-        for: "00:01:00"
+        # 25 s: deve stare dentro un colpo da 1 min
+        for: "00:00:25"
         id: assorbe
       - trigger: event
         event_type: salumi_umidificatore_non_assorbe
@@ -1128,6 +1288,30 @@ automation:
       vuoto_altro: "input_boolean.salumi_umidificatore_{{ altro }}_vuoto"
       tutti_vuoti: "{{ is_state(vuoto_n, 'on') and is_state(vuoto_altro, 'on') }}"
     actions:
+      # Con i colpi un colpo a secco può essere il galleggiante: ne servono due di fila
+      - if: "{{ trigger.id == 'assorbe' }}"
+        then:
+          - action: input_number.set_value
+            target:
+              entity_id: input_number.salumi_colpi_a_secco
+            data:
+              value: 0
+      - if: >
+          {{ trigger.id == 'vuoto' and trigger.platform == 'event'
+             and trigger.event.data.colpo | default(false) | bool
+             and states('input_number.salumi_colpi_a_secco') | int(0) < 1 }}
+        then:
+          - action: input_number.increment
+            target:
+              entity_id: input_number.salumi_colpi_a_secco
+          - stop: primo colpo a secco
+      - if: "{{ trigger.id == 'vuoto' }}"
+        then:
+          - action: input_number.set_value
+            target:
+              entity_id: input_number.salumi_colpi_a_secco
+            data:
+              value: 0
       - choose:
           # Durante i tentativi con tutti e due vuoti (segnato già vuoto) non fa niente
           - conditions: "{{ trigger.id == 'vuoto' and is_state(vuoto_n, 'off') }}"
@@ -1197,7 +1381,8 @@ automation:
   # --- Umidificatore vuoto con la stufa accesa ---------------------------------
   # Guarda i salti della potenza a 230 V, non il valore: le lampade a regime
   # stanno ferme entro ~2 W tra due letture, l'umidificatore vale ~22 W.
-  # - accensione: se entro ~75 s la potenza non sale di 10 W, è vuoto;
+  # - accensione: se entro ~50 s la potenza non sale di 10 W, è vuoto (con i
+  #   colpi serve due volte di fila, vedi input_number.salumi_colpi_a_secco);
   # - in funzione: il galleggiante fa andare e venire i 22 W per qualche minuto;
   #   è vuoto quando cala di 12-40 W e non risale per 5 min.
   # Se un relè cambia nel frattempo non conclude niente (ci riprova dopo).
@@ -1230,12 +1415,21 @@ automation:
               - switch.cantina_camera_salumi_lampada_3
               - switch.cantina_camera_salumi_estrattore
               - switch.salumi_umidificatore
-        timeout: "00:01:15"
-      - if: >
-          {{ wait.trigger is none and is_state('switch.salumi_umidificatore', 'on')
-             and states('sensor.salumi_potenza_a_230_v') | float(0) - p0 < 10 }}
+        # 50 s: sta dentro un colpo da 1 min; il contatore legge ogni 30 s
+        timeout: "00:00:50"
+      - if: "{{ wait.trigger is none and is_state('switch.salumi_umidificatore', 'on') }}"
         then:
-          - event: salumi_umidificatore_non_assorbe
+          - if: "{{ states('sensor.salumi_potenza_a_230_v') | float(0) - p0 < 10 }}"
+            then:
+              - event: salumi_umidificatore_non_assorbe
+                event_data:
+                  colpo: "{{ states('input_number.salumi_colpo_on') | float(0) > 0 }}"
+            else:
+              - action: input_number.set_value
+                target:
+                  entity_id: input_number.salumi_colpi_a_secco
+                data:
+                  value: 0
 
   # Riparte (restart) a ogni nuovo calo: durante l'intermittenza del galleggiante
   # la potenza risale e l'attesa dei 5 min ricomincia.
@@ -1520,6 +1714,9 @@ automation:
             umidita: "{{ states('sensor.cantina_camera_salumi_umidita_camera') }}"
             temperatura_cantina: "{{ states('sensor.shelly_h_t_cantina_temperature') }}"
             umidita_cantina: "{{ states('sensor.shelly_h_t_cantina_humidity') }}"
+            temperatura_esterna: "{{ states('sensor.meteo_vignale_temperatura') }}"
+            umidita_esterna: "{{ states('sensor.meteo_crea_umidita') }}"
+            pioggia_24h_mm: "{{ states('sensor.meteo_vignale_pioggia_24_h') }}"
             peso_g: "{{ states('sensor.salumi_peso') }}"
             calo_reale_pct: "{{ states('sensor.salumi_calo_reale') }}"
             calo_atteso_pct: "{{ states('sensor.salumi_calo_atteso') }}"

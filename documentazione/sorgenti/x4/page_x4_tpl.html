@@ -150,6 +150,7 @@ svg.sel .cab.on{opacity:.9}
       <li>Fili a trefoli delle prolunghe nei Wago con puntalino da 0,25–0,5 mm². Cat5e (rame pieno) direttamente nei Wago e nei morsetti di A2: spela 11 mm per i Wago.</li>
       <li>Pressacavi M20 per le prolunghe: se il cavo è sottile, spessoralo con il nastro autoagglomerante. Pressacavi verso il basso, valvola anticondensa in basso.</li>
       <li>W5 bianco-arancio è di riserva: isolalo. Nel Wago PWM resta un foro libero.</li>
+      <li>Dal 23/11/2026 le ventole sono due: M7 è stata staccata dal suo connettore. Prolunga M7, Wago dei giri M7 e W5 arancio restano collegati; il firmware non legge più D6.</li>
       <li>Bassa priorità (issue #5): R4 33 kΩ e R5 10 kΩ sul morsetto PWM di A2 per avere le ventole ferme a XIAO spenta. Non sono disegnate.</li>
     </ul>
   </div>
@@ -261,9 +262,9 @@ addEventListener("resize",()=>{if(cur===null)fit()});
 // selezione di un collegamento
 const NETS=new Map(D.nets.map(n=>[n.id,n]));
 const KD={P12:"+12 V",V0:"0 V",PWM:"PWM ventole",TACH:"Giri ventole"};
-const NOTE={P12:"+12 V dal W5 blu: alimenta le tre ventole e il modulo A2.",
+const NOTE={P12:"+12 V dal W5 blu: alimenta le ventole e il modulo A2.",
   V0:"0 V: lo stesso della scatola X6. Il bianco-verde (massa del comando) va al morsetto GND di A2; in X6 è nello stesso Wago 0 V.",
-  PWM:"D7 della XIAO arriva su W5 verde al morsetto PWM di A2. L'uscita OUT− tira a massa il filo PWM delle tre ventole insieme (comando invertito nel firmware, 1 kHz).",
+  PWM:"D7 della XIAO arriva su W5 verde al morsetto PWM di A2. L'uscita OUT− tira a massa il filo PWM delle ventole insieme (comando invertito nel firmware, 1 kHz).",
   TACH:"Ogni ventola ha il suo filo dei giri, fino al pin della XIAO in X6 (pull-up interna). Stesso colore del W5 da tutte e due le parti."};
 let cur=null;
 function select(id,zoom){cur=id;const n=NETS.get(id);svg.classList.add("sel");
@@ -285,7 +286,7 @@ function select(id,zoom){cur=id;const n=NETS.get(id);svg.classList.add("sel");
 const CNOTE={W5:"Cat5e dalla scatola X6. Bianco-arancio di riserva, isolalo.",
   M5:"Metà di una prolunga 4 pin: la ventola si innesta sul connettore fuori dalla scatola. Fili neri, il n. 1 ha la riga.",
   M6:"Metà di una prolunga 4 pin: la ventola si innesta sul connettore fuori dalla scatola. Fili neri, il n. 1 ha la riga.",
-  M7:"Metà di una prolunga 4 pin: la ventola si innesta sul connettore fuori dalla scatola. Fili neri, il n. 1 ha la riga."};
+  M7:"Metà di una prolunga 4 pin. La ventola M7 è stata tolta il 23/11/2026: il connettore fuori dalla scatola resta libero, i fili restano collegati e il firmware non legge più i suoi giri."};
 const condCol=s=>{const k=s.startsWith("filo")?"nero":s.split(" ")[0],m={rosso:"#E00000",nero:"#000000",giallo:"#f2c200",bianco:"#ffffff",verde:"#2E7D32",blu:"#1565C0",arancio:"#EF6C00",marrone:"#6D4C41"};
   if(k.startsWith("bianco-"))return`repeating-linear-gradient(90deg,${m[k.slice(7)]} 0 4px,#fff 4px 7px)`;return m[k]||"#9e9e9e"};
 function selectCable(id){const c=CABS.get(id);cur=-1;svg.classList.add("sel");
@@ -357,8 +358,8 @@ const STEPS=[
  ["Controlli",[
   ["Tester, tutto spento: nessun corto tra +12 V e 0 V, né tra PWM e +12 V"],
   ["Strattone leggero a ogni filo nei Wago e nei morsetti"],
-  ["Acceso: le tre ventole girano e rallentano quando abbassi il PWM da Home Assistant"],
-  ["Da Home Assistant: giri di M5, M6 e M7 leggibili, ognuno della ventola giusta (fermane una con un dito)"],
+  ["Acceso: le ventole girano e rallentano quando abbassi il PWM da Home Assistant"],
+  ["Da Home Assistant: giri di M5 e M6 leggibili (M7 tolta il 23/11/2026), ognuno della ventola giusta (fermane una con un dito)"],
   ["Stringi i pressacavi e chiudi il coperchio"]]]
 ];
 const CK_KEY="x4-salumi-montaggio";

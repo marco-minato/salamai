@@ -15,7 +15,8 @@
 #   HX711: DOUT D1, SCK D3 (come su sonda-th)
 #   DS18B20 parete + pavimento: D10, pull-up 4,7 kΩ verso 3V3
 #   PWM ventole: D7 → modulo MOSFET A2 (uscita invertita)
-#   Giri ventola M5: D0 · M6: D8 · M7: D6, pull-up interne
+#   Giri ventola M5: D0 · M6: D8, pull-up interne
+#   D6 libero: c'era la ventola M7, tolta il 23/11/2026.
 #   D9 (tasto BOOT) libero: non usarlo per i giri (basso all'avvio = programmazione).
 #   D0 e D8 sono pin di strapping, ma decidono l'avvio solo se D9 è basso:
 #   con il pull-up restano alti e vanno bene come ingressi dei giri.
@@ -32,7 +33,6 @@
 #   0x0008  PWM ventole applicato, %
 #   0x0009  stato: bit0 ventole in sicurezza (Waveshare silente),
 #           bit1 HX711 valido, bit2 parete valida, bit3 pavimento valido
-#   0x000A  giri ventola M7, giri/min
 #   0x0010  PWM ventole richiesto, % (0–100), lettura e scrittura
 #
 # Sicurezza: se la Waveshare non scrive 0x0010 per 90 s (la riscrive ogni
@@ -166,11 +166,6 @@ modbus_server:
           if (!isnan(id(t_parete).state)) s |= 4;
           if (!isnan(id(t_pavimento).state)) s |= 8;
           return s;
-      - address: 0x000A
-        value_type: U_WORD
-        read_lambda: |-
-          float v = id(giri_m7).state;
-          return isnan(v) ? 0 : (uint16_t) lroundf(v);
       - address: 0x0010
         value_type: U_WORD
         read_lambda: return id(pwm_richiesto);
@@ -294,28 +289,6 @@ sensor:
     pin:
       number: GPIO8   # D8
       ignore_strapping_warning: true
-      mode:
-        input: true
-        pullup: true
-    unit_of_measurement: "rpm"
-    accuracy_decimals: 0
-    internal_filter: 200us
-    internal_filter_mode: PULSE
-    timeout: 3s
-    filters:
-      - multiply: 0.5
-      - median:
-          window_size: 9
-          send_every: 9
-      - throttle: 10s
-      - timeout:
-          timeout: 15s
-          value: 0
-  - platform: pulse_meter
-    id: giri_m7
-    name: "Giri ventola 3"
-    pin:
-      number: GPIO21   # D6
       mode:
         input: true
         pullup: true

@@ -1,8 +1,12 @@
 #!/bin/sh
-# Ferma la supervisione: toglie la riga di giro.sh dal cron. Un controllo già
-# in corso finisce da solo (massimo 20 min).
+# Ferma la supervisione: svuota la riga di giro.sh nel cron di stato/cron
+# (crond resta acceso ma non lancia più niente). Un controllo già in corso
+# finisce da solo (massimo 20 min).
 
 DIR=/homeassistant/salumi/supervisione
-crontab -l 2>/dev/null | grep -v "$DIR/giro.sh" | crontab -
+CRON=$DIR/stato/cron
+mkdir -p "$CRON"
+: > "$CRON/root"
+echo root > "$CRON/cron.update"
 echo "Supervisione fermata. Righe di cron rimaste:"
-crontab -l 2>/dev/null || true
+cat "$CRON/root"

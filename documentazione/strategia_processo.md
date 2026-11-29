@@ -53,7 +53,9 @@ e per la prossima stagione (metà dicembre – metà febbraio, cantina a 6–8 �
    - Costo per scaldare l'aria nuova: circa mezzo kWh al giorno.
 2. **L'umidificatore è una riserva**, non il motore del processo. Parte solo se
    l'umidità è sotto il target **e** la parete è sopra il punto di rugiada
-   (sonda DS18B20 di parete, in basso, sulla parete della porta).
+   (sonda DS18B20 di parete, in basso su una parete della camera, non quella
+   della porta; come quella del pavimento è coperta da un pezzetto di
+   polistirolo, fissato con biadesivo alle piastrelle).
 3. **Sgocciolamento a UR 62 %** (prima era 95 %): l'umidificatore resta spento,
    l'umidità la portano i salami e l'estrattore porta fuori l'acqua in eccesso.
 4. **Preriscaldo di 24 ore** a camera vuota, solo con la stufa (fase 0).
@@ -153,6 +155,38 @@ e per la prossima stagione (metà dicembre – metà febbraio, cantina a 6–8 �
       possibile. In cantina non fanno condensa: entrano più caldi dell'aria.
     - Sono compresi nei ~40 kg; dopo la loro uscita il carico cala, ma i
       ricambi li decide l'umidità misurata, non la stima.
+22. **Due umidificatori con due ruoli** (29/11/2026). Gli umidificatori a
+    ultrasuoni fanno goccioline, non vapore. Con l'aria fredda e ferma la
+    nebbia cade sul pavimento, anche dai tubi in alto; con la stufa accesa,
+    uscendo di lato, viene spinta verso le pareti. Quindi:
+    - **umidificatore 2**: tubo che esce dietro una ventola, dal lato
+      dell'aspirazione. Si usa a **stufa spenta**: le ventole (al PWM di
+      lavoro durante l'umidificazione) spargono la nebbia sopra i salami;
+    - **umidificatore 1**: nebbia in basso davanti alla stufa, mai sulle
+      lampade (vetro caldo: shock termico). Si usa a **stufa accesa**: la
+      corrente calda la porta su;
+    - se quello giusto è vuoto si usa l'altro; se tocca all'1 a stufa spenta
+      si accende una lampada, salvo T > obiettivo + 1 °C;
+    - se la stufa cambia stato durante l'umidificazione, dopo 1 min si passa
+      all'altro;
+    - **a colpi** (dal 29/11, test a camera chiusa): 1 min acceso e 4 min
+      fermo. Un minuto vale circa 1,2 punti di UR a 13 °C, ma la sonda lo
+      vede 2–5 min dopo: acceso fisso, l'igrostato supererebbe l'obiettivo
+      di 3–4 punti. Ventole (e lampada, se serve) restano accese nella pausa;
+    - da valutare dopo il collaudo, se la nebbia bagna ancora il pavimento:
+      un umidificatore a evaporazione (vapore, niente gocce).
+24. **Portata reale dell'estrattore: circa 55 m³/h** (test a camera chiusa
+    del 29/11/2026, due raffiche da 3 min: 59 e 51 m³/h), cioè circa 5 ricambi
+    all'ora, la metà dei 107 m³/h a bocca libera. Probabilmente l'aria nuova
+    entra a fatica dagli spifferi della porta: la griglia d'ingresso in basso
+    (decisione 11) dovrebbe aiutare. La stima dei minuti di estrattore usa 55.
+    Consumo 33 W.
+23. **Ventole di ricircolo al 30 %** (29/11/2026). I fili appesi nella zona
+    salami si muovono anche a ventole spente, per la corrente della stufa:
+    "filo fermo" non è un criterio. Al 15 % la ventola 1 rallenta fino a
+    fermarsi, al 10 % da ferme non partono. Il giudice è il budello nel
+    collaudo: se asciuga troppo si accorciano i minuti di lavoro, non la
+    velocità.
 
 ## Ciclo (valori del programma in Home Assistant, `packages/salumi.yaml`)
 

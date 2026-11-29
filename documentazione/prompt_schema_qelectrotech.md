@@ -178,7 +178,7 @@ da sopra), insieme al tubo dell'estrattore.
 | -M4 | **Estrattore in linea Ø 100 mm Vents TT-100** (B01LZQA9U9), in alternativa Airope (B08QFYMFJL) | flusso misto, 145/187 m³/h, 21/33 W, 230 V, collegato alla velocità bassa, con spina Schuko aggiunta su XS3; montato nella botola, tubo flessibile Ø 100 fino all'angolo opposto alla porta |
 | -Y2 | **Griglia d'ingresso Ø 100 con valvola antiritorno magnetica** (B0F52BLHQ4) | sulla porta della camera, in basso, si apre verso la camera: ingresso dell'aria della cantina durante il ricambio |
 | -Y1 | **Valvola antiritorno a molla Ø 100 mm** neverest RKI (B08LNS7TCV) | subito dopo l'estrattore, lato cantina: chiude la botola quando l'estrattore è fermo |
-| -M5, -M6, -M7 | **Ventole ARCTIC P12 Slim PWM PST** 120 mm (confezione da 3, B09RWTCXRR; tutte e tre in fila, nessuna di scorta) | 12 V, 4 fili (GND, +12 V, TACH, PWM), 200–2100 giri/min, 15 mm di spessore; collegate in X4 con prolunghe 4 pin tagliate (B09SKYRB3V), così la ventola resta integra |
+| -M5, -M6, -M7 | **Ventole ARCTIC P12 Slim PWM PST** 120 mm (confezione da 3, B09RWTCXRR; tutte e tre in fila, nessuna di scorta). **M7 tolta il 23/11/2026**: connettore libero, cablaggio invariato | 12 V, 4 fili (GND, +12 V, TACH, PWM), 200–2100 giri/min, 15 mm di spessore; collegate in X4 con prolunghe 4 pin tagliate (B09SKYRB3V), così la ventola resta integra |
 | -XS1, -XS2 | Prese Schuko IP44/IP55 **fuori dalla camera**, accanto al quadro e a XS3 | umidificatore 1 (KM4) e umidificatore 2 (KM5); ognuna con L, N e PE propri dal quadro |
 | -XS3 | Presa Schuko IP44/IP55 **fuori dalla camera**, accanto al quadro | estrattore (il suo cavo esce dalla botola) |
 | -X4 | Scatolina IP65 di derivazione ventole, con **valvola anticondensa M12** in basso | in alto sulla parete destra, accanto alla fila delle tre ventole; contiene il modulo MOSFET A2; da W5 si divide verso M5, M6 e M7 (+12 V, 0 V e PWM da OUT− di A2 in parallelo, TACH separati) |
@@ -420,7 +420,7 @@ muro; lato corto 160; altezza 210). Disegnarla semplice (rettangoli, testo, frec
 - **Porta** sul lato lungo "in basso", apre verso l'interno. **Quadro** fuori, a
   muro **a destra della porta**.
 - **Salami**: metà destra della camera (~130 × 150), appesi a una struttura.
-- **Parete corta destra**: in alto le tre ventole M5, M6 e M7 in fila, che soffiano
+- **Parete corta destra**: in alto le ventole M5 e M6 in fila (M7 tolta il 23/11/2026), che soffiano
   orizzontali sopra i salami verso la parete opposta, con accanto le uscite dei
   tubi PVC della nebbia; più in basso gli umidificatori M2 e M3 rialzati da terra;
   al centro la stufa E1, puntata contro il muro (W1 entra direttamente nella stufa). Sopra la

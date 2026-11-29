@@ -18,7 +18,5 @@ sensor:
         name: "Potenza attuatori"
       power_factor:
         name: "Fattore di potenza"
-    total_power:
-      name: "Potenza totale"
     import_active_energy:
       name: "Energia attuatori"
