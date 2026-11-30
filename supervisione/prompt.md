@@ -52,12 +52,19 @@ Umidità, ricambi e ventole li gestiscono le automazioni di HA
   più freddo: la misura è prudente.
 - **Ricambio a raffiche** (3 min di estrattore, almeno 7 di pausa: al massimo
   18 min all'ora), solo se la cantina è più asciutta della camera di almeno
-  1 g/m³: per UR sopra obiettivo + 3, oppure per margine sotto 1 °C con l'UR
+  1 g/m³ e almeno 5 min dopo l'ultimo colpo di umidificatore: per UR sopra
+  obiettivo + 3, oppure per margine sotto 1 °C con l'UR
   non oltre 3 punti sotto l'obiettivo. Portata reale ~55 m³/h. Una raffica
   abbassa l'umidità assoluta di 0,1–0,25 g/m³, visibile 1–2 min dopo. In
   `registro` ogni raffica ha motivo e portata stimata.
 - **Ventole** al 30 %: accese durante umidificazione (anche nelle pause tra i
   colpi), raffiche e 5 min ogni ora. HA avvisa da solo se una non gira.
+- **Ciclo accelerato** (`ore_per_giorno` sotto 24 in `stato`): è una prova
+  a camera vuota delle automazioni e della supervisione. Niente calo peso né
+  foto; la temperatura non riesce a seguire fasi così corte e i fuori range
+  di temperatura sono attesi. Valuta soprattutto se colpi, raffiche,
+  anticondensa e ventole fanno quello che è scritto qui, e annota ogni
+  comportamento diverso. Avvisi solo per guasti veri.
 - **Fuori dal ciclo** (fase "Spento", né ciclo né preparazione) le
   automazioni non toccano estrattore e ventole: attuatori accesi a ciclo
   fermo sono prove manuali dell'utente. Annotale senza trattarle come

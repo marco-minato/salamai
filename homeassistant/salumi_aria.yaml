@@ -269,6 +269,11 @@ automation:
       - condition: state
         entity_id: switch.salumi_umidificatore
         state: "off"
+      # Né subito dopo un colpo né nelle pause tra i colpi: la nebbia arriva
+      # alla sonda 2-5 min dopo e la raffica la butterebbe fuori (29/11)
+      - >
+        {{ (now() - states.switch.salumi_umidificatore.last_changed).total_seconds()
+           >= 60 + states('input_number.salumi_colpo_pausa') | float(4) * 60 }}
       - condition: state
         entity_id: switch.cantina_camera_salumi_estrattore
         state: "off"
@@ -381,13 +386,15 @@ automation:
       # Solo l'umidificatore 1 (nebbia verso la stufa) ha bisogno della lampada;
       # con la stufa spenta lavora solo se il 2 è vuoto.
       # (il minuto dopo, più la pausa tra i colpi, vale solo a fine
-      # umidificazione, non nel passaggio all'1)
+      # umidificazione, non nel passaggio all'1; col blocco anticondensa
+      # non arriva un altro colpo: la lampada si spegne subito, 30/11)
       dopo: >
         {{ 60 + (states('input_number.salumi_colpo_pausa') | float(4) * 60
                  if states('input_number.salumi_colpo_on') | float(0) > 0 else 0) }}
       umidifica: >
         {{ is_state('switch.cantina_camera_salumi_umidificatore_1', 'on')
            or (is_state('switch.salumi_umidificatore', 'off')
+               and is_state('binary_sensor.salumi_umidificazione_bloccata', 'off')
                and (now() - states.switch.cantina_camera_salumi_umidificatore_1.last_changed).total_seconds() < dopo) }}
       t: "{{ states('sensor.cantina_camera_salumi_temperatura_camera') | float(99) }}"
       t_ob: "{{ state_attr('sensor.salumi_fase', 'temp_target') | float(0) }}"

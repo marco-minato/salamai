@@ -153,6 +153,8 @@ ENTITA_STATO = {
     "calo_massimo": "sensor.salumi_calo_atteso_massimo",
     "energia_ciclo": "sensor.salumi_energia_ciclo_totale",
     "correzione_ur": "input_number.salumi_correzione_ur",
+    "ore_per_giorno": "input_number.salumi_ore_per_giorno",
+    "ore_sgocciolamento": "input_number.salumi_ore_sgocciolamento",
     "ciclo_attivo": "input_boolean.salumi_ciclo_attivo",
     "preparazione": "input_boolean.salumi_preparazione",
     "sensore_fermo": "input_boolean.salumi_sensore_fermo",
