@@ -794,14 +794,25 @@ script:
             data:
               hvac_mode: heat
               temperature: "{{ t }}"
-          - action: humidifier.turn_on
-            target:
-              entity_id: humidifier.salumi_umidita
-          - action: humidifier.set_humidity
-            target:
-              entity_id: humidifier.salumi_umidita
-            data:
-              humidity: "{{ h }}"
+          # Prima l'obiettivo e poi l'accensione: al contrario l'igrostato
+          # partirebbe con l'obiettivo del ciclo prima (29/11: un colpo a 68 %
+          # con obiettivo 62).
+          # Tutte e due le chiamate fanno lavorare subito l'igrostato SENZA
+          # tolleranze: un colpo anche con UR appena sotto l'obiettivo. Quindi
+          # solo se l'obiettivo cambia e solo se è spento (30/11: colpi a 79,5
+          # con obiettivo 80 a ogni cambio fase)
+          - if: "{{ state_attr('humidifier.salumi_umidita', 'humidity') | float(-1) != h | float(0) }}"
+            then:
+              - action: humidifier.set_humidity
+                target:
+                  entity_id: humidifier.salumi_umidita
+                data:
+                  humidity: "{{ h }}"
+          - if: "{{ not is_state('humidifier.salumi_umidita', 'on') }}"
+            then:
+              - action: humidifier.turn_on
+                target:
+                  entity_id: humidifier.salumi_umidita
       - if: "{{ step not in [-2] and not 0 <= step <= 15 }}"
         then:
           - action: climate.set_hvac_mode
