@@ -1738,6 +1738,34 @@ automation:
             estrattore: "{{ states('switch.cantina_camera_salumi_estrattore') }}"
             potenza_w: "{{ states('sensor.cantina_camera_salumi_potenza_attuatori') }}"
             energia_ciclo_kwh: "{{ states('sensor.salumi_energia_ciclo_totale') }}"
+            # Dal 05/12: aria, condensa e attuatori uno per uno (le colonne
+            # nuove valgono dal ciclo successivo: l'intestazione è scritta una volta)
+            correzione_ur: "{{ states('input_number.salumi_correzione_ur') }}"
+            rugiada: "{{ states('sensor.cantina_camera_salumi_punto_di_rugiada_camera') }}"
+            temperatura_parete: "{{ states('sensor.cantina_camera_salumi_temperatura_parete') }}"
+            temperatura_pavimento: "{{ states('sensor.cantina_camera_salumi_temperatura_pavimento') }}"
+            margine_condensa: "{{ states('sensor.cantina_camera_salumi_margine_di_condensa') }}"
+            ah_camera: "{{ states('sensor.salumi_umidita_assoluta_camera') }}"
+            ah_cantina: "{{ states('sensor.salumi_umidita_assoluta_cantina') }}"
+            umidificazione_bloccata: "{{ states('binary_sensor.salumi_umidificazione_bloccata') }}"
+            umidificatore_1: "{{ states('switch.cantina_camera_salumi_umidificatore_1') }}"
+            umidificatore_2: "{{ states('switch.cantina_camera_salumi_umidificatore_2') }}"
+            lampada_1: "{{ states('switch.cantina_camera_salumi_lampada_1') }}"
+            lampada_2: "{{ states('switch.cantina_camera_salumi_lampada_2') }}"
+            lampada_3: "{{ states('switch.cantina_camera_salumi_lampada_3') }}"
+            ventole_pct: "{{ state_attr('fan.cantina_camera_salumi_ventole_ricircolo', 'percentage') if is_state('fan.cantina_camera_salumi_ventole_ricircolo', 'on') else 0 }}"
+            giri_ventola_1: "{{ states('sensor.cantina_camera_salumi_giri_ventola_1') }}"
+            giri_ventola_2: "{{ states('sensor.cantina_camera_salumi_giri_ventola_2') }}"
+            peso_grezzo: "{{ states('sensor.cantina_camera_salumi_peso_grezzo') }}"
+      # Ogni ora: tutte le singole letture del recorder in storico.csv (senza
+      # medie; il recorder le tiene solo 45 giorni). L'ultima a fine ciclo,
+      # insieme al riepilogo (05/12)
+      - if: "{{ now().minute == 0 }}"
+        then:
+          - action: script.salumi_registra
+            data:
+              modo: esporta
+              dati: {}
 
   # --- Archivio: diario, una voce a ogni cambio fase -----------------------------
   - id: salumi_archivio_diario

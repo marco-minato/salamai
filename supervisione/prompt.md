@@ -65,6 +65,12 @@ Umidità, ricambi e ventole li gestiscono le automazioni di HA
   di temperatura sono attesi. Valuta soprattutto se colpi, raffiche,
   anticondensa e ventole fanno quello che è scritto qui, e annota ogni
   comportamento diverso. Avvisi solo per guasti veri.
+- **Peso** (`peso`, `peso_iniziale`) in **grammi**, non kg: a camera vuota
+  ±1-2 g sono la deriva termica della cella.
+- **Già corretti il 30/11** (non riproporli dal diario del ciclo accelerato):
+  colpo sopra obiettivo alla partenza e a ogni cambio fase, raffica subito
+  dopo un colpo, lampada accesa durante il blocco anticondensa. Se si
+  ripresentano, sono di nuovo da segnalare.
 - **Fuori dal ciclo** (fase "Spento", né ciclo né preparazione) le
   automazioni non toccano estrattore e ventole: attuatori accesi a ciclo
   fermo sono prove manuali dell'utente. Annotale senza trattarle come

@@ -10,11 +10,21 @@ modi:
     avviso     aggiunge un avviso ad avvisi.csv      dati: {titolo, messaggio}
     diario     scrive la voce di una fase in diario.md
                dati: {fase, da, a, temp_target, ur_target, inizio_ciclo}
-    riepilogo  scrive il riepilogo finale in diario.md
+    riepilogo  scrive il riepilogo finale in diario.md (ed esporta lo storico)
                dati: {da, a, esito, inizio_ciclo}
+    esporta    aggiunge a storico.csv ogni singola lettura registrata dal
+               recorder dall'ultima esportazione (dal 05/12/2026)
+               dati: {} oppure {da, a} (timestamp) per riesportare un intervallo
 
 Le statistiche del diario sono calcolate dallo storico di Home Assistant
 (database del recorder, letto in sola lettura).
+
+storico.csv (formato "lungo", una riga per lettura, senza medie):
+    ora (locale, al secondo), ts (epoch), entita, valore
+Il recorder registra un valore solo quando cambia: ogni riga vale fino alla
+successiva della stessa entità. Gli attributi utili sono righe a parte
+("fan.x:percentage"). Il recorder tiene 45 giorni: l'esportazione oraria
+durante il ciclo mette i dati al sicuro per sempre.
 """
 import base64
 import csv
@@ -44,7 +54,49 @@ TEMP_CUORE = "sensor.salumi_temperatura_cuore"
 NON_VALIDI = ("unavailable", "unknown", "", None)
 
 
+# Esportazione completa: entità scelte per prefisso, così entrano da sole
+# anche i sensori futuri (cuore salame, ...). Fuori automazioni, script e
+# diagnostica di rete.
+ESPORTA_PREFISSI = (
+    "sensor.cantina_camera_salumi_", "binary_sensor.cantina_camera_salumi_",
+    "switch.cantina_camera_salumi_", "fan.cantina_camera_salumi_",
+    "climate.cantina_camera_salumi_", "number.cantina_camera_salumi_",
+    "sensor.salumi_", "binary_sensor.salumi_", "switch.salumi_", "humidifier.salumi_",
+    "input_number.salumi_", "input_boolean.salumi_", "input_select.salumi_",
+    "input_datetime.salumi_", "input_text.salumi_",
+    "sensor.shelly_h_t_cantina_", "sensor.meteo_",
+)
+ESPORTA_ESCLUSI = ("segnale_wifi", "_ora_misura", "input_text.salumi_nota",
+                   "input_text.salumi_proposta", "input_text.salumi_risposta")
+# Attributi che contano per l'analisi (il valore principale non basta)
+ESPORTA_ATTRIBUTI = {
+    "fan.cantina_camera_salumi_ventole_ricircolo": ("percentage",),
+    "climate.cantina_camera_salumi_stufa": ("temperature", "hvac_action"),
+    "humidifier.salumi_umidita": ("humidity", "action"),
+    "sensor.salumi_fase": ("step", "temp_target", "ur_target", "correzione_ur"),
+}
+
+
 # --- utilità ------------------------------------------------------------------
+def secco(v):
+    """Numero "secco": niente code da float32 (13.710000038147 -> 13.71)."""
+    if isinstance(v, bool) or v is None:
+        return "" if v is None else str(v).lower()
+    if isinstance(v, (int, float)):
+        f = float(v)
+    else:
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            return str(v)
+        if not re.fullmatch(r"\s*-?\d+(\.\d*)?([eE]-?\d+)?\s*", str(v)):
+            return str(v)
+    if f != f or f in (float("inf"), float("-inf")):
+        return ""
+    s = f"{f:.3f}".rstrip("0").rstrip(".")
+    return "0" if s in ("-0", "") else s
+
+
 def num(x, dec=1):
     return f"{x:.{dec}f}".replace(".", ",")
 
@@ -272,6 +324,98 @@ def riepilogo(cartella, d):
     scrivi_diario(cartella, "\n".join(righe))
 
 
+# --- esportazione completa ----------------------------------------------------
+def inizio_da_nome(cartella):
+    try:
+        return datetime.strptime(os.path.basename(cartella), "%Y-%m-%d_%H%M").timestamp()
+    except ValueError:
+        return None
+
+
+def esporta(cartella, d):
+    """Aggiunge a storico.csv le letture del recorder in (da, a]."""
+    st = Storico()
+    if not st.con:
+        sys.exit("database del recorder non trovato")
+    segno = os.path.join(cartella, ".storico_fino")
+    if d.get("da") not in NON_VALIDI:
+        t0 = float(d["da"])
+    elif os.path.exists(segno):
+        t0 = float(open(segno).read().strip())
+    else:
+        # Prima esportazione: dall'apertura della cartella (anche il preriscaldo)
+        t0 = (inizio_da_nome(cartella) or datetime.now().timestamp()) - 60
+    # Gli ultimi secondi possono non essere ancora scritti dal recorder
+    t1 = float(d["a"]) if d.get("a") not in NON_VALIDI else datetime.now().timestamp() - 30
+    if t1 <= t0:
+        return
+
+    meta = [(mid, eid) for mid, eid in st.con.execute("SELECT metadata_id, entity_id FROM states_meta")
+            if eid.startswith(ESPORTA_PREFISSI) and not any(x in eid for x in ESPORTA_ESCLUSI)]
+    righe = []
+    for mid, eid in meta:
+        attributi = ESPORTA_ATTRIBUTI.get(eid, ())
+        # Valore in vigore a t0, per non ripetere quello già esportato
+        prima = st.con.execute(
+            "SELECT s.state, a.shared_attrs FROM states s "
+            "LEFT JOIN state_attributes a ON s.attributes_id = a.attributes_id "
+            "WHERE s.metadata_id = ? AND s.last_updated_ts <= ? "
+            "ORDER BY s.last_updated_ts DESC LIMIT 1", (mid, t0)).fetchone()
+        ultimo = {}
+        if prima:
+            ultimo[eid] = prima[0]
+            if attributi and prima[1]:
+                attr = json.loads(prima[1])
+                for k in attributi:
+                    ultimo[f"{eid}:{k}"] = attr.get(k)
+        for ts, stato, shared in st.con.execute(
+                "SELECT s.last_updated_ts, s.state, a.shared_attrs FROM states s "
+                "LEFT JOIN state_attributes a ON s.attributes_id = a.attributes_id "
+                "WHERE s.metadata_id = ? AND s.last_updated_ts > ? AND s.last_updated_ts <= ? "
+                "ORDER BY s.last_updated_ts", (mid, t0, t1)):
+            valori = {eid: stato}
+            if attributi:
+                attr = json.loads(shared) if shared else {}
+                for k in attributi:
+                    valori[f"{eid}:{k}"] = attr.get(k)
+            for nome, v in valori.items():
+                if nome in ultimo and ultimo[nome] == v:
+                    continue
+                ultimo[nome] = v
+                righe.append((ts, nome, v))
+
+    righe.sort(key=lambda r: (r[0], r[1]))
+    path = os.path.join(cartella, "storico.csv")
+    nuovo = not os.path.exists(path)
+    with open(path, "a", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        if nuovo:
+            w.writerow(["ora", "ts", "entita", "valore"])
+        for ts, nome, v in righe:
+            w.writerow([datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S"),
+                        f"{ts:.3f}", nome, secco(v)])
+    with open(segno, "w") as f:
+        f.write(f"{t1:.3f}")
+    scrivi_entita(st, cartella, [eid for _, eid in meta])
+
+
+def scrivi_entita(st, cartella, entita):
+    """entita.csv: nome, unità di misura e descrizione di ogni entità esportata."""
+    righe = []
+    for eid in sorted(entita):
+        r = st.con.execute(
+            "SELECT a.shared_attrs FROM states s JOIN states_meta m ON s.metadata_id = m.metadata_id "
+            "LEFT JOIN state_attributes a ON s.attributes_id = a.attributes_id "
+            "WHERE m.entity_id = ? AND a.shared_attrs IS NOT NULL "
+            "ORDER BY s.last_updated_ts DESC LIMIT 1", (eid,)).fetchone()
+        attr = json.loads(r[0]) if r and r[0] else {}
+        righe.append([eid, attr.get("friendly_name", ""), attr.get("unit_of_measurement", "")])
+    with open(os.path.join(cartella, "entita.csv"), "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["entita", "nome", "unita"])
+        w.writerows(righe)
+
+
 # --- main ---------------------------------------------------------------------
 def main():
     modo, nome = sys.argv[1], sys.argv[2]
@@ -284,7 +428,7 @@ def main():
 
     if modo == "csv":
         aggiungi_riga(os.path.join(cartella, "letture.csv"),
-                      [adesso] + list(dati.values()), ["ora"] + list(dati.keys()))
+                      [adesso] + [secco(v) for v in dati.values()], ["ora"] + list(dati.keys()))
     elif modo == "nota":
         aggiungi_riga(os.path.join(cartella, "note.csv"), [adesso, dati["testo"]], ["ora", "nota"])
     elif modo == "avviso":
@@ -295,6 +439,9 @@ def main():
         voce(cartella, dati)
     elif modo == "riepilogo":
         riepilogo(cartella, dati)
+        esporta(cartella, {})
+    elif modo == "esporta":
+        esporta(cartella, dati)
     else:
         sys.exit(f"modo sconosciuto: {modo}")
 
