@@ -11,7 +11,11 @@
   proposta TESTO            proposta in attesa di approvazione in dashboard
   proposta_chiudi           cancella proposta e risposta
   imposta ENTITA VALORE MOTIVO
-                            cambia un parametro consentito (solo modalità attiva)
+                            cambia un parametro consentito (solo modalità attiva);
+                            i parametri_aria solo con una proposta approvata
+  emergenza AZIONE MOTIVO   avaria: spegne un attuatore rimasto acceso
+                            (spegni_estrattore, spegni_umidificatori, spegni_ventole),
+                            solo se lo stato lo giustifica; avvisa l'utente da solo
 """
 import csv
 import json
@@ -147,6 +151,8 @@ ENTITA_STATO = {
     "potenza": "sensor.cantina_camera_salumi_potenza_attuatori",
     "peso": "sensor.salumi_peso",
     "peso_iniziale": "input_number.salumi_peso_iniziale",
+    "kg_camera": "input_number.salumi_kg_camera",
+    "carico": "input_text.salumi_carico",
     "calo_reale": "sensor.salumi_calo_reale",
     "calo_atteso": "sensor.salumi_calo_atteso",
     "calo_minimo": "sensor.salumi_calo_atteso_minimo",
@@ -161,9 +167,9 @@ ENTITA_STATO = {
     "supervisione": "input_select.salumi_supervisione",
     "proposta": "input_text.salumi_proposta",
     "risposta": "input_text.salumi_risposta",
-    # Condensa (margine = superficie più fredda - rugiada; sonda di parete in
+    # Condensa (margine = parete - rugiada, dal 12/12 senza pavimento; sonda di parete in
     # basso, nel punto più freddo: misura prudente)
-    "margine_condensa": "sensor.cantina_camera_salumi_margine_di_condensa",
+    "margine_condensa": "sensor.salumi_margine_condensa_parete",
     "t_parete": "sensor.cantina_camera_salumi_temperatura_parete",
     "t_pavimento": "sensor.cantina_camera_salumi_temperatura_pavimento",
     "umidificazione_bloccata": "binary_sensor.salumi_umidificazione_bloccata",
@@ -213,10 +219,16 @@ def stato():
             out[k] = None
             continue
         v = {"stato": s["state"], "eta_min": eta_min(s)}
+        try:  # da quanto è in questo stato (per gli attuatori rimasti accesi)
+            v["in_questo_stato_da_min"] = round((datetime.now(timezone.utc)
+                                                - datetime.fromisoformat(s["last_changed"])).total_seconds() / 60, 1)
+        except Exception:
+            pass
         for a in ATTR.get(k, []):
             v[a] = s["attributes"].get(a)
         out[k] = v
     out["parametri_aria"] = {k: val(e) for k, e in PARAMETRI_ARIA.items()}
+    out["parametri_aria_entita"] = PARAMETRI_ARIA
     out["ultimo_turno"] = leggi("ultimo_turno.json")
     out["modifiche_recenti"] = leggi("modifiche.json", [])[-10:]
     print(json.dumps(out, ensure_ascii=False, indent=1))
@@ -231,7 +243,7 @@ def storia(ore, passo=15):
                  "UR_cantina": "sensor.shelly_h_t_cantina_humidity",
                  "AH_camera": "sensor.salumi_umidita_assoluta_camera",
                  "AH_cantina": "sensor.salumi_umidita_assoluta_cantina",
-                 "margine": "sensor.cantina_camera_salumi_margine_di_condensa",
+                 "margine": "sensor.salumi_margine_condensa_parete",
                  "T_parete": "sensor.cantina_camera_salumi_temperatura_parete",
                  "peso": "sensor.salumi_peso"}
     # Frazione del passo in cui era acceso. Con i colpi (1 min su 5)
@@ -386,7 +398,11 @@ def avviso(titolo, testo, priorita=0):
 def proposta(testo):
     servizio("input_text", "set_value", {"entity_id": "input_text.salumi_proposta", "value": testo[:255]})
     servizio("input_text", "set_value", {"entity_id": "input_text.salumi_risposta", "value": "in attesa"})
-    print("proposta pubblicata in dashboard")
+    # Pushover: la proposta aspetta l'utente, che non guarda sempre la dashboard
+    servizio("script", "salumi_avviso", {"titolo": "Salumi (Claude): proposta da approvare",
+                                         "messaggio": testo[:900] + "\nApprova o rifiuta in dashboard.",
+                                         "priorita": 0, "da_claude": True})
+    print("proposta pubblicata in dashboard e avviso inviato")
 
 
 def proposta_chiudi():
@@ -398,9 +414,15 @@ def proposta_chiudi():
 def imposta(entita, valore, motivo):
     if val("input_select.salumi_supervisione") != "attiva":
         sys.exit("RIFIUTATO: supervisione in modalità osservazione o sospesa, nessuna modifica consentita")
-    if entita not in CONSENTITI:
+    if entita in CONSENTITI:
+        lo, hi = CONSENTITI[entita]
+    elif entita in PARAMETRI_ARIA.values():
+        # Parametri delle automazioni: solo per eseguire una proposta approvata
+        if val("input_text.salumi_risposta") != "approvata":
+            sys.exit(f"RIFIUTATO: {entita} si cambia solo eseguendo una proposta approvata dall'utente")
+        lo, hi = float(val(entita, "min")), float(val(entita, "max"))
+    else:
         sys.exit(f"RIFIUTATO: {entita} non è tra i parametri modificabili: {list(CONSENTITI)}")
-    lo, hi = CONSENTITI[entita]
     v = float(valore)
     if not lo <= v <= hi:
         sys.exit(f"RIFIUTATO: {v} fuori dai limiti {lo}…{hi}")
@@ -413,6 +435,74 @@ def imposta(entita, valore, motivo):
     print(f"impostato {entita}: {prima} -> {v}")
 
 
+# --- emergenza: attuatori rimasti accesi --------------------------------------
+# Dall'utente (23/12): per le avarie il bot agisce da solo, senza proposta.
+# Ogni azione SPEGNE soltanto, e solo se l'attuatore è acceso da più della
+# sua durata normale: non può cambiare la strategia.
+
+def _acceso_da_min(e):
+    s = st(e)
+    if not s or s["state"] != "on":
+        return None
+    t = datetime.fromisoformat(s["last_changed"])
+    return round((datetime.now(timezone.utc) - t).total_seconds() / 60, 1)
+
+
+def _spegni(entita, attesa=20, tentativi=3):
+    for _ in range(tentativi):
+        try:
+            servizio("switch" if entita[0].startswith("switch.") else "fan", "turn_off", {"entity_id": entita})
+        except Exception:
+            pass
+        time.sleep(attesa)
+        if all(val(e) == "off" for e in entita):
+            return True
+    return False
+
+
+def emergenza(azione, motivo):
+    if val("input_select.salumi_supervisione") == "sospesa":
+        sys.exit("RIFIUTATO: supervisione sospesa")
+    if azione == "spegni_estrattore":
+        e = ["switch.cantina_camera_salumi_estrattore"]
+        da = _acceso_da_min(e[0])
+        lim = float(val("input_number.salumi_durata_raffica") or 4) + 2
+        cosa = "estrattore"
+    elif azione == "spegni_umidificatori":
+        e = ["switch.cantina_camera_salumi_umidificatore_1", "switch.cantina_camera_salumi_umidificatore_2"]
+        d = [x for x in (_acceso_da_min(i) for i in e) if x is not None]
+        da = max(d) if d else None
+        colpo = float(val("input_number.salumi_colpo_on") or 1)
+        lim = (colpo if colpo > 0 else 15) + 2
+        cosa = "umidificatori"
+    elif azione == "spegni_ventole":
+        e = ["fan.cantina_camera_salumi_ventole_ricircolo"]
+        da = _acceso_da_min(e[0])
+        # le ventole girano solo con un colpo di umidificatore in corso
+        umid = any(val(i) == "on" for i in ("switch.cantina_camera_salumi_umidificatore_1",
+                                            "switch.cantina_camera_salumi_umidificatore_2"))
+        lim = 10 if not umid else 999
+        cosa = "ventole"
+    else:
+        sys.exit("RIFIUTATO: azioni possibili: spegni_estrattore, spegni_umidificatori, spegni_ventole")
+    if da is None:
+        sys.exit(f"RIFIUTATO: {cosa} già spento (o non disponibile)")
+    if da < lim:
+        sys.exit(f"RIFIUTATO: {cosa} acceso da {da} min, sotto il limite di {lim} min: è normale")
+    ok = _spegni(e)
+    esito = "spento" if ok else "NON risponde"
+    mod = leggi("modifiche.json", [])
+    mod.append({"quando": datetime.now().isoformat(timespec="minutes"), "entita": ",".join(e),
+                "da": "on", "a": "off" if ok else "on (non risponde)", "motivo": "emergenza: " + motivo})
+    scrivi("modifiche.json", mod[-200:])
+    testo = (f"{cosa.capitalize()} acceso da {da} min (normale: meno di {lim}). "
+             + ("L'ho spento io." if ok else "Ho provato a spegnerlo ma NON risponde: controlla la scheda, "
+                "se serve stacca a mano.") + " " + motivo)
+    servizio("script", "salumi_avviso", {"titolo": f"Salumi (Claude): {cosa} {esito}",
+                                         "messaggio": testo[:900], "priorita": 1, "da_claude": True})
+    print(f"{cosa}: {esito} (acceso da {da} min); avviso inviato")
+
+
 if __name__ == "__main__":
     a = sys.argv[1:]
     if not a:
@@ -421,4 +511,4 @@ if __name__ == "__main__":
     {"turno": turno, "fine_turno": fine_turno, "stato": stato, "storia": storia, "registro": registro,
      "foto": foto,
      "avviso": avviso, "proposta": proposta, "proposta_chiudi": proposta_chiudi,
-     "imposta": imposta}[cmd](*args)
+     "imposta": imposta, "emergenza": emergenza}[cmd](*args)

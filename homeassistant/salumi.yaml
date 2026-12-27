@@ -73,6 +73,12 @@ input_text:
     name: Salumi - nota
     max: 255
     icon: mdi:note-edit
+  # Cosa c'è in cella, oltre ai kg (pezzatura, budello, quantità): finisce
+  # nelle note e nel riepilogo del ciclo, e lo legge la supervisione
+  salumi_carico:
+    name: Salumi - contenuto della cella
+    max: 255
+    icon: mdi:sausage
   # Supervisione di Claude Code: proposta in attesa di approvazione e risposta
   salumi_proposta:
     name: Salumi - proposta di Claude
@@ -91,6 +97,7 @@ input_select:
     options:
       - Morganline
       - Zanotti
+      - Artigianale
     icon: mdi:table-clock
   # Umidificatore comandato dall'igrostato (uno alla volta). Lo cambia da sola
   # l'automazione "umidificatore vuoto": si usa lo stesso finché non si svuota.
@@ -109,6 +116,24 @@ input_select:
     icon: mdi:robot
 
 input_number:
+  # Stagionatura (dal 21/12/2026, utente): dopo il Giorno 15 la camera resta
+  # accesa a questi valori finché non si ferma il ciclo a mano.
+  salumi_stagionatura_temp:
+    name: Salumi - stagionatura temperatura
+    min: 8
+    max: 18
+    step: 0.5
+    unit_of_measurement: °C
+    mode: box
+    icon: mdi:thermometer
+  salumi_stagionatura_ur:
+    name: Salumi - stagionatura UR
+    min: 60
+    max: 90
+    step: 1
+    unit_of_measurement: "%"
+    mode: box
+    icon: mdi:water-percent
   # Peso del salame campione (g): copiato dalla bilancia alla partenza ciclo,
   # correggibile a mano.
   salumi_peso_iniziale:
@@ -275,7 +300,9 @@ template:
           {{ has_value('sensor.salumi_peso') and states('input_number.salumi_peso_iniziale') | float(0) > 0 }}
         state: >
           {{ ((1 - states('sensor.salumi_peso') | float / states('input_number.salumi_peso_iniziale') | float) * 100) | round(1) }}
-      # Calo atteso per salame nostrano Ø 5-7 cm nei 15 giorni in camera:
+      # Calo atteso per salame nostrano Ø 5-7 cm nei 15 giorni in camera
+      # (dal 21/12 la curva prosegue in stagionatura, fino a 60 giorni: è
+      # un'estrapolazione):
       # curva calo = a * giorni^b passante per ~8 % al 5° giorno e ~16 % al 15°
       # (fascia 6-11 % e 13-20 %). Giorni scalati con ore_per_giorno (test accelerato).
       - name: Salumi calo atteso
@@ -286,7 +313,7 @@ template:
         availability: "{{ is_state('input_boolean.salumi_ciclo_attivo', 'on') }}"
         state: >
           {% set ore = (as_timestamp(now()) - state_attr('input_datetime.salumi_inizio_ciclo', 'timestamp') | float(0)) / 3600 %}
-          {% set g = [[ore / states('input_number.salumi_ore_per_giorno') | float(24), 0] | max, 15.5] | min %}
+          {% set g = [[ore / states('input_number.salumi_ore_per_giorno') | float(24), 0] | max, 60] | min %}
           {{ (2.9 * g ** 0.631) | round(1) }}
       - name: Salumi calo atteso minimo
         unique_id: salumi_calo_atteso_minimo
@@ -296,7 +323,7 @@ template:
         availability: "{{ is_state('input_boolean.salumi_ciclo_attivo', 'on') }}"
         state: >
           {% set ore = (as_timestamp(now()) - state_attr('input_datetime.salumi_inizio_ciclo', 'timestamp') | float(0)) / 3600 %}
-          {% set g = [[ore / states('input_number.salumi_ore_per_giorno') | float(24), 0] | max, 15.5] | min %}
+          {% set g = [[ore / states('input_number.salumi_ore_per_giorno') | float(24), 0] | max, 60] | min %}
           {{ (1.94 * g ** 0.705) | round(1) }}
       - name: Salumi calo atteso massimo
         unique_id: salumi_calo_atteso_massimo
@@ -306,7 +333,7 @@ template:
         availability: "{{ is_state('input_boolean.salumi_ciclo_attivo', 'on') }}"
         state: >
           {% set ore = (as_timestamp(now()) - state_attr('input_datetime.salumi_inizio_ciclo', 'timestamp') | float(0)) / 3600 %}
-          {% set g = [[ore / states('input_number.salumi_ore_per_giorno') | float(24), 0] | max, 15.5] | min %}
+          {% set g = [[ore / states('input_number.salumi_ore_per_giorno') | float(24), 0] | max, 60] | min %}
           {{ (4.56 * g ** 0.544) | round(1) }}
       # Energia del ciclo: contatore della Waveshare meno la lettura di inizio ciclo
       - name: Salumi energia ciclo totale
@@ -336,7 +363,7 @@ template:
   # Umidificatore dell'igrostato: accende quello scelto in "umidificatore in uso",
   # spegne sempre tutti e due. Sulla Waveshare un umidificatore spegne l'estrattore.
   # Non si accende con l'anticondensa attiva, durante una raffica di estrattore
-  # o nella pausa tra due colpi (salumi_aria.yaml): l'igrostato vede
+  # e nei 10 min dopo, o nella pausa tra due colpi (salumi_aria.yaml): l'igrostato vede
   # l'interruttore spento e riprova da solo.
   - switch:
       - name: Salumi umidificatore
@@ -347,6 +374,12 @@ template:
           {{ is_state('switch.cantina_camera_salumi_umidificatore_1', 'on')
              or is_state('switch.cantina_camera_salumi_umidificatore_2', 'on') }}
         turn_on:
+          # "Comanda la scheda" acceso: colpi e scelta dell'umidificatore li fa
+          # la Waveshare, HA non tocca i relè (24/12). Sicurezze dirette sui
+          # relè (guardia, emergenza del bot) restano.
+          - if: "{{ is_state('switch.cantina_camera_salumi_comanda_la_scheda', 'on') }}"
+            then:
+              - stop: comanda la scheda
           - if: >
               {{ is_state('binary_sensor.salumi_umidificazione_bloccata', 'on')
                  or is_state('switch.cantina_camera_salumi_estrattore', 'on') }}
@@ -360,6 +393,14 @@ template:
                      < states('input_number.salumi_colpo_pausa') | float(4) * 60 - 5 }}
             then:
               - stop: pausa tra i colpi
+          # Niente colpi nei 10 min dopo una raffica: l'UR scende per poco e
+          # risale da sola con l'acqua dei salumi (13/12, colpi che rimettevano
+          # l'acqua appena tolta)
+          - if: >
+              {{ is_state('switch.cantina_camera_salumi_estrattore', 'off')
+                 and (now() - states.switch.cantina_camera_salumi_estrattore.last_changed).total_seconds() < 600 }}
+            then:
+              - stop: dopo una raffica
           # Dal 29/11: il 2 ha il tubo dietro una ventola (stufa spenta, lo spargono
           # le ventole), l'1 manda la nebbia verso la stufa (stufa accesa, la
           # porta su la corrente calda). Se quello giusto è vuoto si usa l'altro;
@@ -389,6 +430,9 @@ template:
                 {{ 'switch.cantina_camera_salumi_umidificatore_'
                    ~ ('2' if is_state('input_select.salumi_umidificatore_in_uso', '2') else '1') }}
         turn_off:
+          - if: "{{ is_state('switch.cantina_camera_salumi_comanda_la_scheda', 'on') }}"
+            then:
+              - stop: comanda la scheda
           - action: switch.turn_off
             target:
               entity_id:
@@ -431,25 +475,35 @@ template:
           - input_number.salumi_ore_per_giorno
           - input_number.salumi_kg_camera
           - input_number.salumi_correzione_ur
+          - input_number.salumi_stagionatura_temp
+          - input_number.salumi_stagionatura_ur
           - input_select.salumi_programma
     actions:
       - variables:
           zanotti: "{{ is_state('input_select.salumi_programma', 'Zanotti') }}"
+          # Artigianale (27/12/2026, dopo il primo lotto: calo +6 punti sopra
+          # l'atteso, quasi tutto nei primi 5 giorni, cacciatorini secchi):
+          # UR 3-4 punti più alta e temperature più basse dal giorno 4, primi
+          # 3 giorni a 18-19 °C per il nitrato (metà dose, senza starter).
+          # Rugiada simile a Morganline. Sgocciolamento consigliato: 8 h.
+          artigianale: "{{ is_state('input_select.salumi_programma', 'Artigianale') }}"
           # Morganline: tabella per media pezzatura (sgocciolamento a 22 °C).
           # Zanotti (manuale SAS/SAR MicroSAS): temperature e UR più basse nei
           # primi giorni, punto di rugiada 9-11,5 °C invece di 12-15 °C: meno
           # condensa sulle pareti fredde. Sgocciolamento ai valori del giorno 1.
           temp_tab: >
             {{ [19.5, 17.5, 15.5, 14.5, 13.5] + [12.5] * 10 if zanotti
+               else [19, 18, 18, 16, 14, 13, 13] + [12] * 8 if artigianale
                else [20, 18, 18, 16, 16, 14, 14, 12, 12, 12, 12, 12, 12, 12, 12] }}
           ur_tab: >
             {{ [60, 65, 69, 73, 77] + [80] * 10 if zanotti
+               else [75, 76, 78, 80, 82, 82, 82] + [82] * 8 if artigianale
                else [72, 72, 74, 76, 78, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80] }}
           # preparazione cella e sgocciolamento
-          t_sg: "{{ 19.5 if zanotti else 22 }}"
+          t_sg: "{{ 19.5 if zanotti else 20 if artigianale else 22 }}"
           # sgocciolamento: UR bassa, i salumi freschi rilasciano già molta acqua
           # (era 95 %: l'umidificatore restava acceso e faceva condensa e pozze)
-          ur_sg: "{{ 60 if zanotti else 62 }}"
+          ur_sg: "{{ 60 if zanotti else 68 if artigianale else 62 }}"
           # Stima minuti di estrattore per fase (sgocciolamento: minuti nella fase;
           # giorni: minuti al giorno). Acqua persa dai salumi secondo la curva del
           # calo atteso (2,9 * giorni^0,631 %), tolta tutta col ricambio d'aria:
@@ -492,16 +546,18 @@ template:
           {% if step == -2 %}{{ 'Cella pronta' if is_state('input_boolean.salumi_cella_pronta', 'on') else 'Preparazione cella' }}
           {% elif step == -1 %}Spento
           {% elif step == 0 %}Sgocciolamento
-          {% elif step == 16 %}Terminato
+          {% elif step == 16 %}Stagionatura
           {% else %}Giorno {{ step }}{% endif %}
         attributes:
           step: "{{ step }}"
           temp_target: >
-            {% if step in [-2, 0] %}{{ t_sg }}{% elif 1 <= step <= 15 %}{{ temp_tab[step - 1] }}{% else %}{{ none }}{% endif %}
+            {% if step in [-2, 0] %}{{ t_sg }}{% elif 1 <= step <= 15 %}{{ temp_tab[step - 1] }}
+            {% elif step == 16 %}{{ states('input_number.salumi_stagionatura_temp') | float(12) }}{% else %}{{ none }}{% endif %}
           ur_target: >
             {% set c = states('input_number.salumi_correzione_ur') | int(0) %}
             {% if step == 0 %}{{ [[ur_sg + c, 40] | max, 95] | min }}
             {% elif 1 <= step <= 15 %}{{ [[ur_tab[step - 1] + c, 40] | max, 95] | min }}
+            {% elif step == 16 %}{{ [[states('input_number.salumi_stagionatura_ur') | int(80) + c, 40] | max, 95] | min }}
             {% else %}{{ none }}{% endif %}
           correzione_ur: "{{ states('input_number.salumi_correzione_ur') | int(0) }}"
           fine_fase: "{{ fine_fase }}"
@@ -515,12 +571,15 @@ template:
 
 # Meteo esterno dalle stazioni ARPA Piemonte (API realtime gratuita, senza chiave:
 # https://utility.arpa.piemonte.it/api_realtime/docs). Dati orari con ~3 h di
-# ritardo; si chiedono le ultime 8 ore e si prende l'ultima misura valida.
+# ritardo; si chiedono le ultime 24 ore e si prende l'ultima misura valida (se
+# ARPA si ferma per qualche ora resta l'ultimo valore; senza misure ARPA manda
+# "data": null, da cui "or []"). Le ore mancate si recuperano in meteo.csv
+# dell'archivio, ricompilato ogni ora (09/12).
 #   211 Crea (Serralunga di Crea, 385 m, 6,7 km): temperatura e umidità
 #   175 Vignale Monferrato (221 m, 7,4 km, quota simile a Sala): temperatura e pioggia
 rest:
   - resource_template: >-
-      https://utility.arpa.piemonte.it/api_realtime/data_pie?station_code=211&date_from={{ (now() - timedelta(hours=8)).strftime('%Y-%m-%dT%H:%M') }}
+      https://utility.arpa.piemonte.it/api_realtime/data_pie?station_code=211&date_from={{ (now() - timedelta(hours=24)).strftime('%Y-%m-%dT%H:%M') }}
     scan_interval: 1800
     timeout: 30
     sensor:
@@ -529,15 +588,15 @@ rest:
         device_class: temperature
         state_class: measurement
         unit_of_measurement: "°C"
-        availability: "{{ value_json.data | default([]) | selectattr('air_temperature', 'ne', none) | list | count > 0 }}"
-        value_template: "{{ (value_json.data | selectattr('air_temperature', 'ne', none) | list | last).air_temperature }}"
+        availability: "{{ (value_json.data or []) | selectattr('air_temperature', 'ne', none) | list | count > 0 }}"
+        value_template: "{{ ((value_json.data or []) | selectattr('air_temperature', 'ne', none) | list | last).air_temperature }}"
       - name: Meteo Crea umidità
         unique_id: meteo_arpa_crea_umidita
         device_class: humidity
         state_class: measurement
         unit_of_measurement: "%"
-        availability: "{{ value_json.data | default([]) | selectattr('humidity', 'ne', none) | list | count > 0 }}"
-        value_template: "{{ (value_json.data | selectattr('humidity', 'ne', none) | list | last).humidity }}"
+        availability: "{{ (value_json.data or []) | selectattr('humidity', 'ne', none) | list | count > 0 }}"
+        value_template: "{{ ((value_json.data or []) | selectattr('humidity', 'ne', none) | list | last).humidity }}"
       # Vento: m/s (HA può mostrarlo in km/h), direzione di provenienza in gradi
       # (0 nord, 90 est). Valori campionati allo scoccare dell'ora; la raffica è
       # il massimo dell'ora.
@@ -546,36 +605,36 @@ rest:
         device_class: wind_speed
         state_class: measurement
         unit_of_measurement: "m/s"
-        availability: "{{ value_json.data | default([]) | selectattr('wind', 'ne', none) | list | count > 0 }}"
-        value_template: "{{ (value_json.data | selectattr('wind', 'ne', none) | list | last).wind }}"
+        availability: "{{ (value_json.data or []) | selectattr('wind', 'ne', none) | list | count > 0 }}"
+        value_template: "{{ ((value_json.data or []) | selectattr('wind', 'ne', none) | list | last).wind }}"
       - name: Meteo Crea raffica
         unique_id: meteo_arpa_crea_raffica
         device_class: wind_speed
         state_class: measurement
         unit_of_measurement: "m/s"
-        availability: "{{ value_json.data | default([]) | selectattr('gust_of_wind', 'ne', none) | list | count > 0 }}"
-        value_template: "{{ (value_json.data | selectattr('gust_of_wind', 'ne', none) | list | last).gust_of_wind }}"
+        availability: "{{ (value_json.data or []) | selectattr('gust_of_wind', 'ne', none) | list | count > 0 }}"
+        value_template: "{{ ((value_json.data or []) | selectattr('gust_of_wind', 'ne', none) | list | last).gust_of_wind }}"
       - name: Meteo Crea direzione vento
         unique_id: meteo_arpa_crea_direzione_vento
         device_class: wind_direction
         state_class: measurement_angle
         unit_of_measurement: "°"
-        availability: "{{ value_json.data | default([]) | selectattr('wind_direction', 'ne', none) | list | count > 0 }}"
-        value_template: "{{ (value_json.data | selectattr('wind_direction', 'ne', none) | list | last).wind_direction }}"
+        availability: "{{ (value_json.data or []) | selectattr('wind_direction', 'ne', none) | list | count > 0 }}"
+        value_template: "{{ ((value_json.data or []) | selectattr('wind_direction', 'ne', none) | list | last).wind_direction }}"
       - name: Meteo Crea provenienza vento
         unique_id: meteo_arpa_crea_provenienza_vento
         icon: mdi:compass-outline
-        availability: "{{ value_json.data | default([]) | selectattr('wind_direction', 'ne', none) | list | count > 0 }}"
+        availability: "{{ (value_json.data or []) | selectattr('wind_direction', 'ne', none) | list | count > 0 }}"
         value_template: >-
-          {% set g = (value_json.data | selectattr('wind_direction', 'ne', none) | list | last).wind_direction %}
+          {% set g = ((value_json.data or []) | selectattr('wind_direction', 'ne', none) | list | last).wind_direction %}
           {{ ['N','NE','E','SE','S','SO','O','NO'][((g + 22.5) // 45) | int % 8] }}
       - name: Meteo Crea ora misura
         unique_id: meteo_arpa_crea_ora_misura
         device_class: timestamp
-        availability: "{{ value_json.data | default([]) | count > 0 }}"
-        value_template: "{{ (value_json.data | last).date }}"
+        availability: "{{ (value_json.data or []) | count > 0 }}"
+        value_template: "{{ ((value_json.data or []) | last).date }}"
   - resource_template: >-
-      https://utility.arpa.piemonte.it/api_realtime/data_pie?station_code=175&date_from={{ (now() - timedelta(hours=8)).strftime('%Y-%m-%dT%H:%M') }}
+      https://utility.arpa.piemonte.it/api_realtime/data_pie?station_code=175&date_from={{ (now() - timedelta(hours=24)).strftime('%Y-%m-%dT%H:%M') }}
     scan_interval: 1800
     timeout: 30
     sensor:
@@ -584,20 +643,20 @@ rest:
         device_class: temperature
         state_class: measurement
         unit_of_measurement: "°C"
-        availability: "{{ value_json.data | default([]) | selectattr('air_temperature', 'ne', none) | list | count > 0 }}"
-        value_template: "{{ (value_json.data | selectattr('air_temperature', 'ne', none) | list | last).air_temperature }}"
+        availability: "{{ (value_json.data or []) | selectattr('air_temperature', 'ne', none) | list | count > 0 }}"
+        value_template: "{{ ((value_json.data or []) | selectattr('air_temperature', 'ne', none) | list | last).air_temperature }}"
       - name: Meteo Vignale pioggia 24 h
         unique_id: meteo_arpa_vignale_pioggia_24h
         device_class: precipitation
         state_class: measurement
         unit_of_measurement: "mm"
-        availability: "{{ value_json.data | default([]) | selectattr('cum_rain_24h', 'ne', none) | list | count > 0 }}"
-        value_template: "{{ (value_json.data | selectattr('cum_rain_24h', 'ne', none) | list | last).cum_rain_24h }}"
+        availability: "{{ (value_json.data or []) | selectattr('cum_rain_24h', 'ne', none) | list | count > 0 }}"
+        value_template: "{{ ((value_json.data or []) | selectattr('cum_rain_24h', 'ne', none) | list | last).cum_rain_24h }}"
       - name: Meteo Vignale ora misura
         unique_id: meteo_arpa_vignale_ora_misura
         device_class: timestamp
-        availability: "{{ value_json.data | default([]) | count > 0 }}"
-        value_template: "{{ (value_json.data | last).date }}"
+        availability: "{{ (value_json.data or []) | count > 0 }}"
+        value_template: "{{ ((value_json.data or []) | last).date }}"
 
 # Archivio su file in /share/salumi/<cartella>/ (vedi salumi/salumi_log.py)
 command_line:
@@ -621,7 +680,7 @@ script:
     mode: queued
     fields:
       modo:
-        description: "csv, nota, avviso, diario, riepilogo"
+        description: "csv, nota, avviso, diario, riepilogo, esporta, meteo"
       dati:
         description: Dati da registrare
     sequence:
@@ -786,7 +845,7 @@ script:
           - action: humidifier.turn_off
             target:
               entity_id: humidifier.salumi_umidita
-      - if: "{{ 0 <= step <= 15 }}"
+      - if: "{{ 0 <= step <= 16 }}"
         then:
           - action: climate.set_temperature
             target:
@@ -813,7 +872,7 @@ script:
               - action: humidifier.turn_on
                 target:
                   entity_id: humidifier.salumi_umidita
-      - if: "{{ step not in [-2] and not 0 <= step <= 15 }}"
+      - if: "{{ step not in [-2] and not 0 <= step <= 16 }}"
         then:
           - action: climate.set_hvac_mode
             target:
@@ -1014,15 +1073,17 @@ automation:
     actions:
       - action: script.salumi_applica_setpoint
       - choose:
-          - conditions: "{{ trigger.to_state.state == 'Terminato' }}"
+          # Dal 21/12 dopo il Giorno 15 il ciclo NON si spegne: passa alla
+          # stagionatura, senza scadenza, finché l'utente non lo ferma.
+          - conditions: "{{ trigger.to_state.state == 'Stagionatura' }}"
             sequence:
               - action: script.salumi_avviso
                 data:
-                  titolo: "Salumi: ciclo terminato"
-                  messaggio: "Asciugatura completata (15 giorni). Stufa e umidificatore spenti."
-              - action: input_boolean.turn_off
-                target:
-                  entity_id: input_boolean.salumi_ciclo_attivo
+                  titolo: "Salumi: asciugatura finita, inizia la stagionatura"
+                  messaggio: >
+                    Fine dei 15 giorni. La camera resta accesa a
+                    {{ trigger.to_state.attributes.temp_target }} °C e
+                    {{ trigger.to_state.attributes.ur_target }}% UR finché non fermi il ciclo.
           - conditions: "{{ trigger.to_state.state == 'Cella pronta' }}"
             sequence:
               - action: script.salumi_avviso
@@ -1041,8 +1102,6 @@ automation:
                   priorita: -1
           - conditions: "{{ trigger.to_state.state == 'Spento' }}"
             sequence:
-              # Dopo "Terminato" il ciclo si spegne da solo: l'avviso è già partito
-              - condition: "{{ trigger.from_state.state != 'Terminato' }}"
               - action: script.salumi_avviso
                 data:
                   titolo: "Salumi: ciclo fermato"
@@ -1077,6 +1136,32 @@ automation:
             Programma passato da {{ trigger.from_state.state }} a {{ trigger.to_state.state }}.
             La fase in corso ora segue la nuova tabella.
           priorita: 1
+
+  # Contenuto della cella o kg cambiati: una nota con data e ora nell'archivio
+  # del ciclo, così resta la storia del carico (pezzi aggiunti o tolti)
+  - id: salumi_cambio_carico
+    alias: Salumi - registra il contenuto della cella
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id:
+          - input_text.salumi_carico
+          - input_number.salumi_kg_camera
+    conditions:
+      - "{{ trigger.to_state.state not in ['', 'unknown', 'unavailable'] }}"
+      - "{{ trigger.from_state is not none and trigger.from_state.state != 'unavailable' }}"
+      - "{{ states('input_text.salumi_cartella_ciclo') not in ['', 'unknown', 'unavailable'] }}"
+      - "{{ is_state('input_boolean.salumi_ciclo_attivo', 'on') or is_state('input_boolean.salumi_preparazione', 'on') }}"
+    actions:
+      # aspetta che l'utente finisca di scrivere entrambi i campi
+      - delay: "00:00:30"
+      - action: script.salumi_registra
+        data:
+          modo: nota
+          dati:
+            testo: >
+              Carico: {{ states('input_number.salumi_kg_camera') | int(0) }} kg
+              · {{ states('input_text.salumi_carico') }}
 
   # Correzione UR (supervisione): riapplica i setpoint senza cambio di fase
   - id: salumi_cambio_ur_target
@@ -1200,6 +1285,11 @@ automation:
         to: "on"
         for: "00:15:00"
         id: dopo_15
+      # Riferimento = minimo dopo l'accensione, non il valore all'accensione:
+      # per inerzia la T può scendere ancora qualche minuto (falso allarme 10/12 15:55).
+      - trigger: state
+        entity_id: sensor.cantina_camera_salumi_temperatura_camera
+        id: minimo
     conditions:
       - condition: template
         value_template: "{{ is_state('input_boolean.salumi_ciclo_attivo', 'on') or is_state('input_boolean.salumi_preparazione', 'on') }}"
@@ -1208,6 +1298,13 @@ automation:
           t: "{{ states('sensor.cantina_camera_salumi_temperatura_camera') | float(-99) }}"
           t0: "{{ states('input_number.salumi_temp_accensione_stufa') | float(0) }}"
       - choose:
+          - conditions: "{{ trigger.id == 'minimo' and is_state('binary_sensor.salumi_stufa_accesa', 'on') and t > -99 and t < t0 }}"
+            sequence:
+              - action: input_number.set_value
+                target:
+                  entity_id: input_number.salumi_temp_accensione_stufa
+                data:
+                  value: "{{ t }}"
           - conditions: "{{ trigger.id == 'accesa' and t > -99 }}"
             sequence:
               - action: input_number.set_value
@@ -1220,7 +1317,7 @@ automation:
               - action: script.salumi_avviso
                 data:
                   titolo: "Salumi: stufa inefficace"
-                  messaggio: "Stufa accesa da 15 min ma la temperatura non sale ({{ t0 }} → {{ t }} °C)."
+                  messaggio: "Stufa accesa da 15 min ma la temperatura non sale (minimo {{ t0 }} → {{ t }} °C)."
                   priorita: 1
 
   # --- Controllo assorbimento elettrico (relè / apparecchi guasti) -------------
@@ -1620,7 +1717,8 @@ automation:
                   titolo: "Salumi: sensore non raggiungibile"
                   messaggio: >
                     La sonda della camera non è raggiungibile da 2 min o non manda letture da oltre 12 min.
-                    Stufa e umidificatore spenti per sicurezza: ripartono da soli quando la sonda torna.
+                    Se è la scheda a non rispondere, la scheda continua da sola; se è la sonda,
+                    la scheda spegne stufa e umidificatori. Tutto riparte da solo quando torna.
                   priorita: 1
           # Riaccendo solo se li avevo spenti io (non dopo un surriscaldamento)
           - conditions:
@@ -1664,8 +1762,10 @@ automation:
                 data:
                   titolo: "Salumi: scheda del quadro non raggiungibile"
                   messaggio: >
-                    La Waveshare non risponde da 5 min. Il termostato della stufa continua da solo,
-                    l'umidificatore resta com'era finché la scheda non torna.
+                    La Waveshare non risponde da 5 min. Continua da sola: termostato della stufa,
+                    spegnimento automatico di estrattore e umidificatori a fine raffica o colpo, e da
+                    adesso governa l'umidità con gli ultimi valori ricevuti (raffiche solo a tempo:
+                    senza HA non vede la cantina).
                   priorita: 1
         default:
           - action: script.salumi_applica_setpoint
@@ -1744,7 +1844,7 @@ automation:
             rugiada: "{{ states('sensor.cantina_camera_salumi_punto_di_rugiada_camera') }}"
             temperatura_parete: "{{ states('sensor.cantina_camera_salumi_temperatura_parete') }}"
             temperatura_pavimento: "{{ states('sensor.cantina_camera_salumi_temperatura_pavimento') }}"
-            margine_condensa: "{{ states('sensor.cantina_camera_salumi_margine_di_condensa') }}"
+            margine_condensa: "{{ states('sensor.salumi_margine_condensa_parete') }}"
             ah_camera: "{{ states('sensor.salumi_umidita_assoluta_camera') }}"
             ah_cantina: "{{ states('sensor.salumi_umidita_assoluta_cantina') }}"
             umidificazione_bloccata: "{{ states('binary_sensor.salumi_umidificazione_bloccata') }}"
@@ -1765,6 +1865,11 @@ automation:
           - action: script.salumi_registra
             data:
               modo: esporta
+              dati: {}
+          # Meteo ARPA in meteo.csv, ore mancanti comprese (09/12)
+          - action: script.salumi_registra
+            data:
+              modo: meteo
               dati: {}
 
   # --- Archivio: diario, una voce a ogni cambio fase -----------------------------
@@ -1788,7 +1893,7 @@ automation:
           inizio_fase: "{{ state_attr('input_datetime.salumi_inizio_fase', 'timestamp') | float(0) }}"
           inizio_ciclo: "{{ state_attr('input_datetime.salumi_inizio_ciclo', 'timestamp') | float(0) }}"
       # -1 = Spento: non è una fase del ciclo, non va nel diario
-      - if: "{{ da_step != -1 and -2 <= da_step <= 15 and inizio_fase > 0 }}"
+      - if: "{{ da_step != -1 and -2 <= da_step <= 16 and inizio_fase > 0 }}"
         then:
           - action: script.salumi_registra
             data:
@@ -1800,7 +1905,8 @@ automation:
                 temp_target: "{{ trigger.from_state.attributes.temp_target }}"
                 ur_target: "{{ trigger.from_state.attributes.ur_target }}"
                 inizio_ciclo: "{{ inizio_ciclo if da_step >= 0 else none }}"
-      - if: "{{ da_step != -1 and -2 <= da_step <= 15 and a_step in [16, -1] }}"
+      # Dal 21/12 la fase 16 è la stagionatura: il ciclo finisce quando lo si ferma
+      - if: "{{ da_step != -1 and -2 <= da_step <= 16 and a_step == -1 }}"
         then:
           - action: script.salumi_registra
             data:
@@ -1808,7 +1914,8 @@ automation:
               dati:
                 da: "{{ state_attr('input_datetime.salumi_inizio_registrazione', 'timestamp') }}"
                 a: "{{ adesso }}"
-                esito: "{{ 'ciclo completato' if a_step == 16 else 'ciclo interrotto (' ~ trigger.from_state.state ~ ')' }}"
+                esito: "{{ 'ciclo completato' if da_step == 16 else 'ciclo interrotto (' ~ trigger.from_state.state ~ ')' }}"
+                carico: "{{ states('input_number.salumi_kg_camera') | int(0) }} kg · {{ states('input_text.salumi_carico') }}"
                 inizio_ciclo: "{{ inizio_ciclo if da_step >= 0 else none }}"
       - action: input_datetime.set_datetime
         target:

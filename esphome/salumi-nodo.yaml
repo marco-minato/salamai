@@ -237,9 +237,20 @@ sensor:
     name: "Temperatura parete"
     address: 0x223C9AE381172528
     # una lettura ogni 10 s, ogni 30 s la media delle ultime 6 (un minuto):
-    # la DS18B20 misura a scalini di 0,06 °C, la media li smussa
+    # la DS18B20 misura a scalini di 0,06 °C, la media li smussa.
+    # Scarta le letture a ~25 °C che arrivano di colpo (oltre 2 °C dall'ultima
+    # buona): è il valore di accensione di queste sonde (non originali; le
+    # originali danno 85) quando la misura viene interrotta. Succede col
+    # disturbo dell'estrattore che si accende o spegne: nella media diventava
+    # uno spike di +1,6/+5 °C (10/12/2026).
     update_interval: 10s
     filters:
+      - lambda: |-
+          static float ultima = NAN;
+          bool sospetta = x >= 24.9f && x <= 25.2f;
+          if (sospetta && !isnan(ultima) && fabsf(x - ultima) > 2.0f) return {};
+          ultima = x;
+          return x;
       - sliding_window_moving_average:
           window_size: 6
           send_every: 3
@@ -248,9 +259,20 @@ sensor:
     name: "Temperatura pavimento"
     address: 0x623C43F6493EB828
     # una lettura ogni 10 s, ogni 30 s la media delle ultime 6 (un minuto):
-    # la DS18B20 misura a scalini di 0,06 °C, la media li smussa
+    # la DS18B20 misura a scalini di 0,06 °C, la media li smussa.
+    # Scarta le letture a ~25 °C che arrivano di colpo (oltre 2 °C dall'ultima
+    # buona): è il valore di accensione di queste sonde (non originali; le
+    # originali danno 85) quando la misura viene interrotta. Succede col
+    # disturbo dell'estrattore che si accende o spegne: nella media diventava
+    # uno spike di +1,6/+5 °C (10/12/2026).
     update_interval: 10s
     filters:
+      - lambda: |-
+          static float ultima = NAN;
+          bool sospetta = x >= 24.9f && x <= 25.2f;
+          if (sospetta && !isnan(ultima) && fabsf(x - ultima) > 2.0f) return {};
+          ultima = x;
+          return x;
       - sliding_window_moving_average:
           window_size: 6
           send_every: 3

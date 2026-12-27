@@ -22,7 +22,15 @@
 #     (sospesa con l'interruttore "Montaggio", che si spegne a ogni riavvio);
 #   - camera oltre 30 °C → termostato e lampade spenti;
 #   - estrattore e umidificatori mai insieme;
-#   - senza HA o Wi-Fi nessun riavvio automatico: la scheda continua da sola.
+#   - stufa a gradini (interruttore, spento al primo avvio): le sicurezze
+#     spengono comunque tutte le lampade;
+#   - senza HA o Wi-Fi nessun riavvio automatico: la scheda continua da sola;
+#   - ogni relè di estrattore e umidificatori si spegne da solo dopo la durata
+#     della raffica + 1 min o del colpo + 30 s, anche se il comando di
+#     spegnimento di HA va perso (23/12: estrattore rimasto acceso 7 ore);
+#   - AUTONOMIA: senza HA da 5 min la scheda governa da sola l'umidità
+#     (colpi di umidificatore, raffiche "a tempo" se troppo umido, ventole,
+#     blocco anticondensa). Obiettivo e tempi li manda HA e restano salvati.
 
 substitutions:
   t_massima: "30"
@@ -33,6 +41,9 @@ substitutions:
 packages:
   nodo: !include pacchetti/camera-nodo.yaml
   contatore: !include pacchetti/camera-contatore.yaml
+  # Controllo completo della camera (24/12/2026): con "Comanda la scheda"
+  # spento calcola e pubblica soltanto (modalità ombra)
+  controllo: !include pacchetti/camera-controllo.yaml
 
 esphome:
   name: salumi-camera
@@ -87,8 +98,55 @@ debug:
   update_interval: 5min
 
 globals:
+  # Autonomia e timer dei relè (millis dell'ultima accensione/spegnimento)
+  - id: umid_acceso
+    type: uint32_t
+    initial_value: "0"
+  - id: umid_spento
+    type: uint32_t
+    initial_value: "0"
+  - id: estr_acceso
+    type: uint32_t
+    initial_value: "0"
+  - id: estr_spento
+    type: uint32_t
+    initial_value: "0"
+  - id: autonomo
+    type: bool
+    initial_value: "false"
+  # secondi passati in autonomia dall'avvio (HA lo vede al ritorno)
+  - id: sec_autonomia
+    type: uint32_t
+    initial_value: "0"
+  - id: bloccata_cond
+    type: bool
+    initial_value: "false"
   # ultimo istante (millis) con una lettura valida della sonda camera
   - id: ultima_lettura
+    type: uint32_t
+    initial_value: "0"
+  # Stufa a gradini (vedi lo script gradini_parti)
+  - id: n_att          # lampade accese adesso dal termostato
+    type: int
+    initial_value: "0"
+  - id: n_partenza     # lampade con cui è partito il riscaldamento in corso
+    type: int
+    initial_value: "0"
+  - id: n_base         # lampade con cui partire la prossima volta (imparato)
+    type: int
+    restore_value: true
+    initial_value: "2"
+  - id: rot            # lampada da cui si parte: ruota a ogni accensione,
+    type: int          # così le lampade si consumano allo stesso modo (10/12)
+    restore_value: true
+    initial_value: "0"
+  - id: forzato        # partito con 3 perché lontano dall'obiettivo: non impara
+    type: bool
+    initial_value: "false"
+  - id: t_passo        # inizio della finestra di controllo (millis)
+    type: uint32_t
+    initial_value: "0"
+  - id: inizio_caldo   # inizio del riscaldamento in corso (millis)
     type: uint32_t
     initial_value: "0"
 
@@ -136,6 +194,10 @@ switch:
     icon: mdi:air-humidifier
     on_turn_on:
       - switch.turn_off: estrattore
+      - lambda: id(umid_acceso) = millis();
+      - script.execute: umid_timer
+    on_turn_off:
+      - script.execute: umid_fine
   - platform: gpio
     id: umidificatore_2
     name: "Umidificatore 2"
@@ -146,6 +208,10 @@ switch:
     icon: mdi:air-humidifier
     on_turn_on:
       - switch.turn_off: estrattore
+      - lambda: id(umid_acceso) = millis();
+      - script.execute: umid_timer
+    on_turn_off:
+      - script.execute: umid_fine
   - platform: gpio
     id: estrattore
     name: "Estrattore"
@@ -157,6 +223,36 @@ switch:
     on_turn_on:
       - switch.turn_off: umidificatore_1
       - switch.turn_off: umidificatore_2
+      - lambda: id(estr_acceso) = millis();
+      - script.execute: estr_timer
+    on_turn_off:
+      - lambda: id(estr_spento) = millis();
+      - script.stop: estr_timer
+
+  # Stufa a gradini: invece di accendere sempre "Lampade del termostato",
+  # parte con le lampade imparate nei cicli precedenti e ne aggiunge una se in
+  # 5 min la temperatura sale meno di 0,1 °C. Tutte e 3 se la camera è oltre
+  # 1 °C sotto l'obiettivo. Spento = comportamento di prima. Al primo avvio
+  # è spento, poi ricorda l'ultimo stato.
+  - platform: template
+    id: stufa_gradini
+    name: "Stufa a gradini"
+    icon: mdi:stairs
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - if:
+          condition:
+            lambda: return id(stufa).action == climate::CLIMATE_ACTION_HEATING;
+          then:
+            - script.execute: gradini_parti
+    on_turn_off:
+      - if:
+          condition:
+            lambda: return id(stufa).action == climate::CLIMATE_ACTION_HEATING;
+          then:
+            - script.stop: lampade_gradino
+            - script.execute: lampade_accendi
 
   # Prove nel quadro senza sonda camera: sospende la sicurezza "sonda ferma",
   # così lampade e umidificatori si possono accendere a mano. Dopo ogni
@@ -190,36 +286,207 @@ number:
     on_value:
       - if:
           condition:
-            lambda: return id(stufa).action == climate::CLIMATE_ACTION_HEATING;
+            lambda: return id(stufa).action == climate::CLIMATE_ACTION_HEATING && !id(stufa_gradini).state;
           then:
             - script.execute: lampade_accendi
 
+  # --- Valori per timer e autonomia: li scrive HA (automazione
+  # salumi_sincronizza_scheda) e restano salvati anche dopo un riavvio.
+  - platform: template
+    id: a_ur
+    name: "Autonomia obiettivo UR"
+    icon: mdi:water-percent
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 80
+    min_value: 40
+    max_value: 95
+    step: 1
+    unit_of_measurement: "%"
+  - platform: template
+    id: a_colpo
+    name: "Autonomia durata colpo"
+    icon: mdi:timer-play-outline
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 1
+    min_value: 0.5
+    max_value: 10
+    step: 0.5
+    unit_of_measurement: min
+  - platform: template
+    id: a_pausa
+    name: "Autonomia pausa colpo"
+    icon: mdi:timer-pause-outline
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 4
+    min_value: 1
+    max_value: 15
+    step: 0.5
+    unit_of_measurement: min
+  - platform: template
+    id: a_raffica
+    name: "Autonomia durata raffica"
+    icon: mdi:timer-outline
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 4
+    min_value: 1
+    max_value: 15
+    step: 1
+    unit_of_measurement: min
+  - platform: template
+    id: a_margine
+    name: "Autonomia margine umidificatore"
+    icon: mdi:wall
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 0.5
+    min_value: -2
+    max_value: 3
+    step: 0.1
+    unit_of_measurement: "°C"
+  - platform: template
+    id: a_ventole
+    name: "Autonomia ventole"
+    icon: mdi:fan
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 30
+    min_value: 0
+    max_value: 100
+    step: 1
+    unit_of_measurement: "%"
+
 script:
-  # accende quante lampade dice "Lampade del termostato", 2 s l'una dall'altra
+  # Timer dei relè: spengono da soli anche se il comando di HA va perso
+  - id: estr_timer
+    mode: restart
+    then:
+      - delay: !lambda return (uint32_t) ((id(a_raffica).state + 1.0f) * 60000.0f);
+      - logger.log:
+          level: WARN
+          format: "Estrattore acceso oltre la raffica: lo spengo io"
+      - switch.turn_off: estrattore
+  - id: umid_timer
+    mode: restart
+    then:
+      - delay: !lambda return (uint32_t) ((id(a_colpo).state + 0.5f) * 60000.0f);
+      - logger.log:
+          level: WARN
+          format: "Umidificatore acceso oltre il colpo: lo spengo io"
+      - switch.turn_off: umidificatore_1
+      - switch.turn_off: umidificatore_2
+  # quando si spengono tutti e due gli umidificatori
+  - id: umid_fine
+    then:
+      - if:
+          condition:
+            lambda: return !id(umidificatore_1).state && !id(umidificatore_2).state;
+          then:
+            - lambda: id(umid_spento) = millis();
+            - script.stop: umid_timer
+  # accende quante lampade dice "Lampade del termostato", 2 s l'una dall'altra,
+  # a partire dalla lampada "rot" (rotazione, 10/12)
   - id: lampade_accendi
     mode: restart
     then:
-      - switch.turn_on: lampada_1
+      # in ordine a partire da "rot": prima, seconda, terza
+      - lambda: |-
+          switch_::Switch *l[3] = {id(lampada_1), id(lampada_2), id(lampada_3)};
+          int n = (int) id(n_lampade).state;
+          int r = id(rot) % 3;
+          for (int p = 1; p < 3; p++) if (p >= n) l[(r + p) % 3]->turn_off();
+          l[r]->turn_on();
       - if:
           condition:
-            lambda: return id(n_lampade).state >= 2;
+            lambda: return (int) id(n_lampade).state >= 2;
           then:
             - delay: 2s
-            - switch.turn_on: lampada_2
-          else:
-            - switch.turn_off: lampada_2
+            - lambda: |-
+                switch_::Switch *l[3] = {id(lampada_1), id(lampada_2), id(lampada_3)};
+                l[(id(rot) + 1) % 3]->turn_on();
       - if:
           condition:
-            lambda: return id(n_lampade).state >= 3;
+            lambda: return (int) id(n_lampade).state >= 3;
           then:
             - delay: 2s
-            - switch.turn_on: lampada_3
-          else:
-            - switch.turn_off: lampada_3
+            - lambda: |-
+                switch_::Switch *l[3] = {id(lampada_1), id(lampada_2), id(lampada_3)};
+                l[(id(rot) + 2) % 3]->turn_on();
+  # Stufa a gradini: accende n_att lampade a partire da "rot", spegne le altre
+  - id: lampade_gradino
+    mode: restart
+    then:
+      # in ordine a partire da "rot": prima, seconda, terza
+      - lambda: |-
+          switch_::Switch *l[3] = {id(lampada_1), id(lampada_2), id(lampada_3)};
+          int n = id(n_att);
+          int r = id(rot) % 3;
+          for (int p = 1; p < 3; p++) if (p >= n) l[(r + p) % 3]->turn_off();
+          l[r]->turn_on();
+      - if:
+          condition:
+            lambda: return id(n_att) >= 2;
+          then:
+            - delay: 2s
+            - lambda: |-
+                switch_::Switch *l[3] = {id(lampada_1), id(lampada_2), id(lampada_3)};
+                l[(id(rot) + 1) % 3]->turn_on();
+      - if:
+          condition:
+            lambda: return id(n_att) >= 3;
+          then:
+            - delay: 2s
+            - lambda: |-
+                switch_::Switch *l[3] = {id(lampada_1), id(lampada_2), id(lampada_3)};
+                l[(id(rot) + 2) % 3]->turn_on();
+  # Stufa a gradini: inizio di un riscaldamento
+  - id: gradini_parti
+    mode: restart
+    then:
+      - lambda: |-
+          float t = id(t_camera).state;
+          float ob = id(stufa).target_temperature;
+          if (isnan(ob)) ob = id(stufa).target_temperature_low;
+          bool lontano = isnan(t) || isnan(ob) || t < ob - 1.0f;
+          int n = lontano ? 3 : id(n_base);
+          if (n < 1) n = 1;
+          if (n > 3) n = 3;
+          id(n_att) = n;
+          id(n_partenza) = n;
+          id(forzato) = lontano;
+          id(t_passo) = millis();
+          id(inizio_caldo) = millis();
+          ESP_LOGI("gradini", "Riscaldamento: parto con %d lampade (%.2f °C, obiettivo %.1f)", n, t, ob);
+      - script.execute: lampade_gradino
+  # Stufa a gradini: fine di un riscaldamento, impara da dove partire
+  - id: gradini_impara
+    then:
+      - lambda: |-
+          if (id(n_att) < 1) return;
+          if (!id(forzato)) {
+            uint32_t durata = millis() - id(inizio_caldo);
+            int n = id(n_att);
+            if (n > id(n_partenza)) id(n_base) = n;              // è servito salire
+            else if (durata < 480000 && n > 1) id(n_base) = n - 1; // arrivato in meno di 8 min: prova con una in meno
+            else id(n_base) = n;
+            ESP_LOGI("gradini", "Fine riscaldamento: %d lampade per %u s, prossima partenza con %d",
+                     n, (unsigned) (durata / 1000), id(n_base));
+          }
+          id(n_att) = 0;
   - id: lampade_spegni
     mode: restart
     then:
       - script.stop: lampade_accendi
+      - script.stop: lampade_gradino
       - switch.turn_off: lampada_1
       - switch.turn_off: lampada_2
       - switch.turn_off: lampada_3
@@ -235,8 +502,23 @@ climate:
     heat_deadband: 0.3
     heat_overrun: 0.3
     heat_action:
-      - script.execute: lampade_accendi
+      # a ogni accensione parte la lampada successiva (1 → 2 → 3 → 1)
+      - lambda: |-
+          id(rot) = (id(rot) + 1) % 3;
+          ESP_LOGI("gradini", "Rotazione: si parte dalla lampada %d", id(rot) + 1);
+      - if:
+          condition:
+            switch.is_on: stufa_gradini
+          then:
+            - script.execute: gradini_parti
+          else:
+            - script.execute: lampade_accendi
     idle_action:
+      - if:
+          condition:
+            switch.is_on: stufa_gradini
+          then:
+            - script.execute: gradini_impara
       - script.execute: lampade_spegni
     default_preset: Preriscaldo
     preset:
@@ -248,6 +530,122 @@ climate:
       temperature_step: 0.5
 
 interval:
+  # AUTONOMIA: senza HA da 5 min la scheda governa l'umidità da sola, con
+  # le stesse regole di HA (salumi.yaml / salumi_aria.yaml) semplificate.
+  # Senza la cantina (Shelly, via HA) non sa se ricambiare asciuga: raffiche
+  # solo "a tempo", se l'UR è oltre obiettivo + 5 e da almeno 1 ora.
+  - interval: 10s
+    then:
+      - lambda: |-
+          static uint32_t perso = 0;
+          uint32_t ora = millis();
+          // "Comanda la scheda" acceso: governa il controllo completo
+          // (pacchetti/camera-controllo.yaml), qui non si fa niente
+          if (id(comanda_scheda).state) {
+            perso = 0;
+            id(autonomo) = false;
+            return;
+          }
+          // margine di condensa sulla parete, con isteresi 0,5 °C come in HA;
+          // le letture più calde dell'aria di 2 °C sono spike: tengo lo stato
+          float t = id(t_camera).state, ur = id(ur_camera).state;
+          float p = id(t_parete).state, r = id(rugiada_camera).state;
+          if (!isnan(p) && !isnan(r) && !(p > t + 2.0f)) {
+            float m = p - r, s = id(a_margine).state;
+            if (m < s) id(bloccata_cond) = true;
+            else if (m > s + 0.5f) id(bloccata_cond) = false;
+          }
+          if (esphome::api::global_api_server != nullptr && esphome::api::global_api_server->is_connected()) {
+            perso = 0;
+            if (id(autonomo)) {
+              id(autonomo) = false;
+              ESP_LOGW("autonomia", "HA di nuovo collegato: comanda HA");
+            }
+            return;
+          }
+          if (perso == 0) perso = ora;
+          if (ora - perso < 300000) return;
+          id(sec_autonomia) += 10;
+          if (!id(autonomo)) {
+            id(autonomo) = true;
+            ESP_LOGW("autonomia", "Senza HA da 5 min: governo io l'umidità (obiettivo %.0f %%)", id(a_ur).state);
+          }
+          bool u1 = id(umidificatore_1).state, u2 = id(umidificatore_2).state;
+          bool umid = u1 || u2, estr = id(estrattore).state;
+          bool caldo = id(stufa).action == climate::CLIMATE_ACTION_HEATING;
+          // sonda ferma: ci pensa la sicurezza "sonda ferma" (spegne tutto)
+          if (isnan(ur) || ora - id(ultima_lettura) > 300000) return;
+          float ob = id(a_ur).state;
+          // fine colpo / fine raffica
+          if (umid && (id(bloccata_cond) || ur > ob + 1.0f
+                       || ora - id(umid_acceso) >= (uint32_t) (id(a_colpo).state * 60000.0f))) {
+            ESP_LOGI("autonomia", "Fine colpo (UR %.1f, bloccata %d)", ur, id(bloccata_cond));
+            id(umidificatore_1).turn_off();
+            id(umidificatore_2).turn_off();
+            umid = false;
+          }
+          if (estr && ora - id(estr_acceso) >= (uint32_t) (id(a_raffica).state * 60000.0f)) {
+            ESP_LOGI("autonomia", "Fine raffica (UR %.1f)", ur);
+            id(estrattore).turn_off();
+            estr = false;
+          }
+          // nuovo colpo: UR sotto obiettivo - 1,5, pausa finita, niente
+          // condensa, niente estrattore da 10 min
+          if (!umid && !estr && !id(bloccata_cond) && ur <= ob - 1.5f
+              && ora - id(umid_spento) >= (uint32_t) (id(a_pausa).state * 60000.0f)
+              && ora - id(estr_spento) >= 600000) {
+            ESP_LOGI("autonomia", "Colpo di umidificatore %d (UR %.1f, obiettivo %.0f)", caldo ? 1 : 2, ur, ob);
+            (caldo ? id(umidificatore_1) : id(umidificatore_2))->turn_on();
+            umid = true;
+          }
+          // raffica a tempo: troppo umido da molto
+          else if (!umid && !estr && ur > ob + 5.0f
+                   && ora - id(estr_spento) >= 3600000 && ora - id(umid_spento) >= 300000) {
+            ESP_LOGI("autonomia", "Raffica a tempo (UR %.1f, obiettivo %.0f)", ur, ob);
+            id(estrattore).turn_on();
+          }
+          // ventole: solo con umidificatore acceso e stufa spenta
+          bool vuoi = umid && !caldo && id(a_ventole).state > 0;
+          if (vuoi != id(ventole).state) {
+            auto call = vuoi ? id(ventole).turn_on() : id(ventole).turn_off();
+            if (vuoi) call.set_speed((int) id(a_ventole).state);
+            call.perform();
+          }
+  # Stufa a gradini: ogni 30 s, mentre scalda, aggiunge una lampada se dopo
+  # 5 min con le stesse lampade la temperatura NON sta salendo (meno di
+  # 0,05 °C negli ultimi 2 min), o se la camera è oltre 1 °C sotto
+  # l'obiettivo. Si guarda la salita recente e non il valore di partenza
+  # perché la sonda è in ritardo di 3-4 min: nei primi minuti la temperatura
+  # continua a scendere anche se le lampade bastano (prova del 09/12).
+  # Non toglie lampade: si spengono tutte a obiettivo raggiunto, e il ciclo
+  # dopo riparte con quelle imparate.
+  - interval: 30s
+    then:
+      - lambda: |-
+          // temperature degli ultimi 2 min (5 letture, sempre aggiornate)
+          static float storia[5] = {NAN, NAN, NAN, NAN, NAN};
+          static uint8_t k = 0;
+          float t = id(t_camera).state;
+          storia[k] = t;
+          k = (k + 1) % 5;
+          float t2 = storia[k];  // la più vecchia: 2 min fa
+          if (!id(stufa_gradini).state || id(stufa).action != climate::CLIMATE_ACTION_HEATING) return;
+          if (id(n_att) < 1 || id(n_att) >= 3) return;
+          if (isnan(t)) return;
+          float ob = id(stufa).target_temperature;
+          if (isnan(ob)) ob = id(stufa).target_temperature_low;
+          bool sali = !isnan(ob) && t < ob - 1.0f;
+          if (!sali && millis() - id(t_passo) >= 300000) {
+            sali = isnan(t2) || t - t2 < 0.05f;
+            id(t_passo) = millis();
+          }
+          if (sali) {
+            id(n_att) += 1;
+            id(t_passo) = millis();
+            ESP_LOGI("gradini", "Sale poco: passo a %d lampade (%.2f °C)", id(n_att), t);
+            id(lampade_gradino).execute();
+          }
+
   # sonda camera ferma da 5 min → niente calore e niente acqua
   # (sospesa con l'interruttore "Montaggio")
   - interval: 30s
@@ -362,6 +760,25 @@ sensor:
       if (isnan(t) || isnan(ur)) return NAN;
       return 6.112f * expf(17.67f * t / (t + 243.5f)) * ur * 2.1674f / (273.15f + t);
 
+  # Stufa a gradini: con quante lampade parte il prossimo riscaldamento
+  - platform: template
+    name: "Stufa lampade di partenza"
+    icon: mdi:stairs-up
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: return (float) id(n_base);
+
+  # Minuti in autonomia dall'ultimo avvio: se sale, la scheda ha lavorato
+  # da sola (HA lo nota al ritorno e avvisa)
+  - platform: template
+    id: min_autonomia
+    name: "Minuti in autonomia"
+    icon: mdi:robot-outline
+    unit_of_measurement: min
+    state_class: total_increasing
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: return id(sec_autonomia) / 60.0f;
   - platform: wifi_signal
     name: "Segnale WiFi"
     update_interval: 60s

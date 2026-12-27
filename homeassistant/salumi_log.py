@@ -15,6 +15,9 @@ modi:
     esporta    aggiunge a storico.csv ogni singola lettura registrata dal
                recorder dall'ultima esportazione (dal 05/12/2026)
                dati: {} oppure {da, a} (timestamp) per riesportare un intervallo
+    meteo      riscrive meteo.csv con le misure orarie delle stazioni ARPA
+               (Crea 211, Vignale 175) dall'inizio del ciclo: ogni ora le
+               ore mancate per i ritardi di ARPA si riempiono da sole (09/12)
 
 Le statistiche del diario sono calcolate dallo storico di Home Assistant
 (database del recorder, letto in sola lettura).
@@ -318,7 +321,8 @@ def riepilogo(cartella, d):
     st = Storico()
     t0, t1 = float(d["da"]), float(d["a"])
     righe = [f"## Riepilogo ciclo · {ora(t0)} → {ora(t1)} ({durata(t1 - t0)})", "",
-             f"Esito: {d.get('esito', '')}", "", "```"]
+             f"Esito: {d.get('esito', '')}", "",
+             f"Carico: {d.get('carico') or 'non indicato'}", "", "```"]
     righe += righe_statistiche(st, cartella, t0, t1, d.get("inizio_ciclo"))
     righe += ["```", "", "Giudizio finale sul prodotto: ", ""]
     scrivi_diario(cartella, "\n".join(righe))
@@ -417,6 +421,60 @@ def scrivi_entita(st, cartella, entita):
 
 
 # --- main ---------------------------------------------------------------------
+METEO_STAZIONI = {"211": "Crea", "175": "Vignale"}
+METEO_CAMPI = ("air_temperature", "humidity", "cum_rain_1h", "cum_rain_24h",
+               "wind", "gust_of_wind", "wind_direction")
+METEO_URL = "https://utility.arpa.piemonte.it/api_realtime/data_pie"
+
+
+def meteo(cartella):
+    """meteo.csv: una riga per ora e stazione, ora della misura (non dell'arrivo).
+
+    ARPA pubblica con ~3 h di ritardo e a volte si ferma per ore (09/12/2026):
+    i sensori di HA restano indietro, questo file invece si ricompila ogni ora
+    con tutto quello che ARPA ha pubblicato dall'inizio del ciclo. Se una
+    stazione non risponde si tengono le righe già salvate.
+    """
+    import urllib.parse
+    import urllib.request
+    t0 = inizio_da_nome(cartella)
+    if t0 is None:
+        return
+    da = datetime.fromtimestamp(t0 - 3600).strftime("%Y-%m-%dT%H:%M")
+    path = os.path.join(cartella, "meteo.csv")
+    righe = {}
+    if os.path.exists(path):
+        with open(path, newline="", encoding="utf-8") as f:
+            righe = {(r["ora"], r["stazione"]): r for r in csv.DictReader(f)}
+    for codice, nome in METEO_STAZIONI.items():
+        pagina, pagine = 1, 1
+        while pagina <= pagine:
+            url = METEO_URL + "?" + urllib.parse.urlencode(
+                {"station_code": codice, "date_from": da, "page_size": 500, "page": pagina})
+            try:
+                with urllib.request.urlopen(url, timeout=20) as r:
+                    risposta = json.load(r)
+            except Exception as ex:
+                print(f"meteo {nome}: {ex}", file=sys.stderr)
+                break
+            for m in risposta.get("data") or []:
+                ora = datetime.fromisoformat(m["date"]).astimezone().replace(tzinfo=None)
+                riga = {"ora": ora.isoformat(timespec="minutes"), "stazione": nome}
+                riga.update({c: "" if m.get(c) is None else m[c] for c in METEO_CAMPI})
+                righe[(riga["ora"], nome)] = riga
+            pagine = risposta.get("total_pages") or 0
+            pagina += 1
+    if not righe:
+        return
+    tmp = path + ".tmp"
+    with open(tmp, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, ["ora", "stazione", *METEO_CAMPI])
+        w.writeheader()
+        for k in sorted(righe):
+            w.writerow(righe[k])
+    os.replace(tmp, path)
+
+
 def main():
     modo, nome = sys.argv[1], sys.argv[2]
     if not re.fullmatch(r"[\w-]+", nome):
@@ -440,8 +498,11 @@ def main():
     elif modo == "riepilogo":
         riepilogo(cartella, dati)
         esporta(cartella, {})
+        meteo(cartella)
     elif modo == "esporta":
         esporta(cartella, dati)
+    elif modo == "meteo":
+        meteo(cartella)
     else:
         sys.exit(f"modo sconosciuto: {modo}")
 
