@@ -1199,9 +1199,59 @@ automation:
           messaggio: >
             Il runner di Claude non dà segni da {{ states('sensor.salumi_supervisione_battito') }} min.
             Apri la pagina dell'add-on Claude Code (non il Terminal & SSH) e scrivi
-            ! /homeassistant/salumi/supervisione/avvia.sh
+            ! sh /homeassistant/salumi/supervisione/avvia.sh
             L'impianto continua da solo.
           da_claude: true
+
+  # Rilancio automatico della supervisione (28/12/2026). Quando l'add-on Claude Code
+  # riparte manda l'evento claudecode_runner_ready: HA gli chiede di lanciare avvia.sh
+  # come compito headless (stdin-runner.sh dell'add-on). Ripete se il battito è fermo
+  # da 15 min (per esempio l'evento è arrivato quando HA non era ancora su).
+  # avvia.sh non fa niente se crond è già attivo.
+  - id: salumi_supervisione_rilancio
+    alias: Salumi - rilancio automatico supervisione
+    mode: single
+    triggers:
+      - trigger: event
+        event_type: claudecode_runner_ready
+      - trigger: numeric_state
+        entity_id: sensor.salumi_supervisione_battito
+        above: 15
+    conditions:
+      - condition: not
+        conditions:
+          - condition: state
+            entity_id: input_select.salumi_supervisione
+            state: sospesa
+    actions:
+      - delay: "00:00:30"
+      - action: hassio.addon_stdin
+        data:
+          addon: 1016f397_claudecode
+          input:
+            run_id: rilancio_supervisione
+            model: haiku
+            allowed_tools:
+              - "Bash(sh /homeassistant/salumi/supervisione/avvia.sh)"
+            prompt: >-
+              Lancia esattamente questo comando con lo strumento Bash e non fare altro:
+              sh /homeassistant/salumi/supervisione/avvia.sh
+              Poi rispondi solo con l'ultima riga che ha stampato.
+      - delay: "00:10:00"
+      - if:
+          - condition: numeric_state
+            entity_id: sensor.salumi_supervisione_battito
+            above: 12
+        then:
+          - action: script.salumi_avviso
+            data:
+              titolo: "Salumi: rilancio supervisione non riuscito"
+              messaggio: >
+                Ho provato a rilanciare da solo il bot di controllo ma non è ripartito
+                (battito fermo da {{ states('sensor.salumi_supervisione_battito') }} min).
+                Apri la pagina dell'add-on Claude Code e scrivi
+                ! sh /homeassistant/salumi/supervisione/avvia.sh
+                L'impianto continua da solo.
 
   - id: salumi_riavvio_ha
     alias: Salumi - ripresa dopo riavvio HA
