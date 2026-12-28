@@ -1,0 +1,782 @@
+# Controllo completo della camera salumi per salumi-camera.yaml (24/12/2026).
+#
+# Porta nel firmware le regole che oggi stanno in Home Assistant
+# (packages/salumi.yaml e salumi_aria.yaml, con le tarature del passo
+# intermedio: specifiche_firmware.md §11 e §11 bis):
+#   - fase del ciclo calcolata dall'ora e dall'inizio del ciclo, come
+#     sensor.salumi_fase (−2 preparazione, −1 spento, 0 sgocciolamento,
+#     1–15 giorni, 16 stagionatura senza scadenza);
+#   - obiettivo della stufa per la fase (come script.salumi_applica_setpoint);
+#   - igrostato (acceso a obiettivo − 1,5, spento a obiettivo + 1) a colpi,
+#     con i blocchi di switch.salumi_umidificatore (condensa, estrattore,
+#     pausa tra i colpi, 10 min dopo una raffica) e la scelta
+#     dell'umidificatore (1 a stufa accesa, 2 a stufa spenta, l'altro se
+#     quello giusto è vuoto);
+#   - ricambi a raffiche (umido / condensa / a tempo) come salumi_ricambio;
+#   - ventole: in preparazione al PWM di preparazione; a ciclo avviato SOLO a
+#     stufa spenta con un umidificatore acceso; partenza a spinta.
+#
+# MODALITÀ OMBRA: con "Comanda la scheda" spento (così al primo avvio) la
+# scheda calcola tutto e pubblica cosa farebbe ("Decisione scheda" e i
+# sensori "Scheda ..."), ma NON tocca relè, ventole e stufa: comanda HA come
+# prima. Acceso: comanda la scheda, con o senza HA; l'autonomia di base di
+# salumi-camera.yaml si ferma. Timer dei relè e sicurezze restano come sono.
+#
+# HA resta per notifiche, archivio, calo atteso, energia e per capire se un
+# umidificatore è vuoto: manda alla scheda stato del ciclo, inizio, programma,
+# cantina (Shelly) e i due "vuoto". Tutti i valori regolabili sono "Controllo
+# ...", salvati in flash; durata raffica, colpo, pausa, margine
+# dell'umidificatore e PWM delle ventole sono gli "Autonomia ..." già esistenti.
+
+globals:
+  # ultima fase calcolata: senza ora valida si resta qui (attesa sicura)
+  - id: ctrl_step
+    type: int
+    restore_value: true
+    initial_value: "-1"
+  # ultimo umidificatore usato (se sono segnati vuoti tutti e due)
+  - id: ctrl_umid_ultimo
+    type: int
+    initial_value: "2"
+  # anticondensa: margine della parete (con gli spike scartati) e blocco
+  - id: ctrl_margine
+    type: float
+    initial_value: "NAN"
+  - id: ctrl_bloccata
+    type: bool
+    initial_value: "false"
+  # riapplicare l'obiettivo della stufa al prossimo giro
+  - id: ctrl_applica
+    type: bool
+    initial_value: "true"
+  # cantina: quando HA ha mandato l'età del dato (millis) e se l'ha mai mandata
+  - id: ctrl_cantina_ms
+    type: uint32_t
+    initial_value: "0"
+  - id: ctrl_cantina_ricevuta
+    type: bool
+    initial_value: "false"
+  # velocità chiesta allo script delle ventole (%)
+  - id: ctrl_vent_pct
+    type: int
+    initial_value: "0"
+
+switch:
+  # Spento = modalità ombra (calcola e pubblica, non comanda)
+  - platform: template
+    id: comanda_scheda
+    name: "Comanda la scheda"
+    icon: mdi:robot-industrial
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - lambda: id(ctrl_applica) = true;
+      - logger.log:
+          level: WARN
+          format: "Comanda la scheda: il controllo completo comanda relè, ventole e stufa"
+    on_turn_off:
+      - script.stop: ctrl_ventole
+      - logger.log:
+          level: WARN
+          format: "Modalità ombra: la scheda calcola soltanto, comanda HA"
+  # Umidificatori senz'acqua: li decide HA (automazione "umidificatore vuoto")
+  - platform: template
+    id: c_umid1_vuoto
+    name: "Controllo umidificatore 1 vuoto"
+    icon: mdi:water-off
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+  - platform: template
+    id: c_umid2_vuoto
+    name: "Controllo umidificatore 2 vuoto"
+    icon: mdi:water-off
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+
+select:
+  # input_boolean.salumi_ciclo_attivo → ciclo, altrimenti
+  # input_boolean.salumi_preparazione → preparazione, altrimenti spento
+  - platform: template
+    id: ctrl_stato
+    name: "Controllo stato ciclo"
+    icon: mdi:sausage
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_option: "spento"
+    options:
+      - "spento"
+      - "preparazione"
+      - "ciclo"
+  # input_select.salumi_programma
+  - platform: template
+    id: ctrl_programma
+    name: "Controllo programma"
+    icon: mdi:table-clock
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_option: "Morganline"
+    options:
+      - "Morganline"
+      - "Zanotti"
+      - "Artigianale"
+
+number:
+  # --- Ciclo -------------------------------------------------------------------
+  # Inizio del ciclo in SECONDI DAL 01/01/2026 00:00 UTC (epoch 1767225600):
+  # il number viaggia come float a 32 bit e con l'epoch intero perderebbe
+  # 2 minuti di precisione; così l'errore resta di 2-4 s fino al 2028.
+  # HA: state_attr('input_datetime.salumi_inizio_ciclo', 'timestamp') - 1767225600
+  - platform: template
+    id: c_inizio
+    name: "Controllo inizio ciclo"
+    icon: mdi:calendar-start
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 0
+    min_value: 0
+    max_value: 315360000
+    step: 1
+    mode: box
+    unit_of_measurement: s
+  # Durate del test accelerato: come in HA tornano a 12 h e 24 h a ogni
+  # avvio (specifiche §3), HA le rimanda con la sincronizzazione
+  - platform: template
+    id: c_ore_sg
+    name: "Controllo ore sgocciolamento"
+    icon: mdi:timer-sand
+    entity_category: config
+    optimistic: true
+    restore_value: false
+    initial_value: 12
+    min_value: 0.05
+    max_value: 48
+    step: 0.05
+    mode: box
+    unit_of_measurement: h
+  - platform: template
+    id: c_ore_giorno
+    name: "Controllo ore per giorno"
+    icon: mdi:timer-sand
+    entity_category: config
+    optimistic: true
+    restore_value: false
+    initial_value: 24
+    min_value: 0.05
+    max_value: 48
+    step: 0.05
+    mode: box
+    unit_of_measurement: h
+  - platform: template
+    id: c_corr_ur
+    name: "Controllo correzione UR"
+    icon: mdi:water-percent
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 0
+    min_value: -15
+    max_value: 15
+    step: 1
+    mode: box
+    unit_of_measurement: "%"
+  - platform: template
+    id: c_stag_t
+    name: "Controllo stagionatura temperatura"
+    icon: mdi:thermometer
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 12
+    min_value: 8
+    max_value: 18
+    step: 0.5
+    mode: box
+    unit_of_measurement: "°C"
+  - platform: template
+    id: c_stag_ur
+    name: "Controllo stagionatura UR"
+    icon: mdi:water-percent
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 80
+    min_value: 60
+    max_value: 90
+    step: 1
+    mode: box
+    unit_of_measurement: "%"
+
+  # --- Ricambio ------------------------------------------------------------------
+  - platform: template
+    id: c_ist_estr
+    name: "Controllo ricambio sopra obiettivo di"
+    icon: mdi:water-percent-alert
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 1.5
+    min_value: 1
+    max_value: 10
+    step: 0.5
+    mode: box
+    unit_of_measurement: "%"
+  - platform: template
+    id: c_delta_ah
+    name: "Controllo differenza umidità assoluta minima"
+    icon: mdi:water-minus
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 0.7
+    min_value: 0.3
+    max_value: 4
+    step: 0.1
+    mode: box
+    unit_of_measurement: "g/m³"
+  - platform: template
+    id: c_pausa_raffica
+    name: "Controllo pausa tra le raffiche"
+    icon: mdi:timer-pause-outline
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 4
+    min_value: 2
+    max_value: 60
+    step: 1
+    mode: box
+    unit_of_measurement: min
+  - platform: template
+    id: c_margine_estr
+    name: "Controllo ricambio se margine condensa sotto"
+    icon: mdi:water-alert
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 0
+    min_value: 0
+    max_value: 4
+    step: 0.1
+    mode: box
+    unit_of_measurement: "°C"
+  - platform: template
+    id: c_ur_sotto
+    name: "Controllo UR sotto obiettivo max"
+    icon: mdi:arrow-collapse-down
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 3
+    min_value: 0
+    max_value: 10
+    step: 0.5
+    mode: box
+    unit_of_measurement: "%"
+
+  # --- Ventole ---------------------------------------------------------------------
+  - platform: template
+    id: c_vent_spinta
+    name: "Controllo ventole PWM di partenza"
+    icon: mdi:fan-plus
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 30
+    min_value: 20
+    max_value: 100
+    step: 1
+    mode: box
+    unit_of_measurement: "%"
+  - platform: template
+    id: c_vent_prep
+    name: "Controllo ventole PWM preparazione"
+    icon: mdi:fan-speed-3
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 100
+    min_value: 0
+    max_value: 100
+    step: 1
+    mode: box
+    unit_of_measurement: "%"
+
+  # --- Cantina (Shelly H&T, tramite HA) -------------------------------------------
+  # Non salvati: dopo un riavvio la cantina non vale finché HA non la rimanda.
+  # HA manda temperatura, umidità e per ULTIMA l'età del dato (minuti da
+  # last_reported dello Shelly): la scheda conta da lì e la cantina vale
+  # finché il dato ha meno di 3 h.
+  - platform: template
+    id: c_cantina_t
+    name: "Controllo cantina temperatura"
+    icon: mdi:home-thermometer
+    entity_category: config
+    optimistic: true
+    restore_value: false
+    initial_value: 10
+    min_value: -20
+    max_value: 50
+    step: 0.1
+    mode: box
+    unit_of_measurement: "°C"
+  - platform: template
+    id: c_cantina_ur
+    name: "Controllo cantina umidità"
+    icon: mdi:water-percent
+    entity_category: config
+    optimistic: true
+    restore_value: false
+    initial_value: 80
+    min_value: 0
+    max_value: 100
+    step: 0.1
+    mode: box
+    unit_of_measurement: "%"
+  - platform: template
+    id: c_cantina_eta
+    name: "Controllo cantina età dato"
+    icon: mdi:clock-outline
+    entity_category: config
+    optimistic: true
+    restore_value: false
+    initial_value: 1440
+    min_value: 0
+    max_value: 1440
+    step: 0.1
+    mode: box
+    unit_of_measurement: min
+    set_action:
+      - lambda: |-
+          id(ctrl_cantina_ms) = millis();
+          id(ctrl_cantina_ricevuta) = true;
+
+script:
+  # Ventole alla velocità ctrl_vent_pct (0 = spente). Da ferme, o se una gira
+  # sotto 80 giri (o non si legge), partono alla velocità di spinta per 10 s,
+  # come script.salumi_ventole_imposta.
+  - id: ctrl_ventole
+    mode: restart
+    then:
+      - if:
+          condition:
+            lambda: return id(ctrl_vent_pct) <= 0;
+          then:
+            - fan.turn_off: ventole
+          else:
+            - if:
+                condition:
+                  lambda: |-
+                    float g1 = id(giri_ventola_1).state, g2 = id(giri_ventola_2).state;
+                    bool ferme = !id(ventole).state || isnan(g1) || g1 < 80.0f || isnan(g2) || g2 < 80.0f;
+                    return ferme && id(ctrl_vent_pct) < (int) id(c_vent_spinta).state;
+                then:
+                  - fan.turn_on:
+                      id: ventole
+                      speed: !lambda return (int) id(c_vent_spinta).state;
+                  - delay: 10s
+            - fan.turn_on:
+                id: ventole
+                speed: !lambda return id(ctrl_vent_pct);
+
+sensor:
+  - platform: template
+    id: s_obiettivo_t
+    name: "Scheda obiettivo temperatura"
+    icon: mdi:thermometer-check
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    id: s_obiettivo_ur
+    name: "Scheda obiettivo UR"
+    icon: mdi:water-percent
+    unit_of_measurement: "%"
+    device_class: humidity
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+  - platform: template
+    id: s_fase
+    name: "Scheda fase"
+    icon: mdi:sausage
+    accuracy_decimals: 0
+    update_interval: never
+  # minuti dall'ultima lettura dello Shelly, come li vede la scheda
+  - platform: template
+    name: "Scheda età dato cantina"
+    icon: mdi:clock-outline
+    unit_of_measurement: min
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: |-
+      if (!id(ctrl_cantina_ricevuta)) return NAN;
+      return id(c_cantina_eta).state + (float) (millis() - id(ctrl_cantina_ms)) / 60000.0f;
+
+binary_sensor:
+  - platform: template
+    id: s_vuole_estr
+    name: "Scheda vorrebbe estrattore"
+    icon: mdi:fan-chevron-up
+  - platform: template
+    id: s_vuole_u1
+    name: "Scheda vorrebbe umidificatore 1"
+    icon: mdi:air-humidifier
+  - platform: template
+    id: s_vuole_u2
+    name: "Scheda vorrebbe umidificatore 2"
+    icon: mdi:air-humidifier
+  - platform: template
+    id: s_vuole_vent
+    name: "Scheda vorrebbe ventole"
+    icon: mdi:fan
+
+text_sensor:
+  # cosa fa (o farebbe, in ombra) il controllo e perché; cambia solo quando
+  # cambia la decisione
+  - platform: template
+    id: s_decisione
+    name: "Decisione scheda"
+    icon: mdi:robot-outline
+    update_interval: never
+
+interval:
+  # Controllo completo, ogni 10 s. Decide sempre sullo stato VERO dei relè
+  # (anche in ombra, quando li comanda HA), così "vorrebbe" si confronta
+  # direttamente con quello che fa HA.
+  - interval: 10s
+    then:
+      - lambda: |-
+          uint32_t ora = millis();
+          bool comanda = id(comanda_scheda).state;
+
+          // --- Letture e stato dei relè ---------------------------------------
+          float t = id(t_camera).state, ur = id(ur_camera).state;
+          float r = id(rugiada_camera).state, p = id(t_parete).state;
+          bool u1 = id(umidificatore_1).state, u2 = id(umidificatore_2).state;
+          bool umid = u1 || u2, estr = id(estrattore).state;
+          if (u1) id(ctrl_umid_ultimo) = 1;
+          else if (u2) id(ctrl_umid_ultimo) = 2;
+          // stufa accesa = almeno una lampada accesa (binary_sensor.salumi_stufa_accesa)
+          bool caldo = id(lampada_1).state || id(lampada_2).state || id(lampada_3).state;
+          static bool stufa_prima = false;
+          static uint32_t stufa_cambio = 0;
+          if (caldo != stufa_prima) { stufa_prima = caldo; stufa_cambio = ora; }
+          uint32_t stufa_da = ora - stufa_cambio;
+
+          // sonda camera: valida se ha letto negli ultimi 5 min
+          bool sonda_ok = !isnan(t) && !isnan(ur) && ora - id(ultima_lettura) <= 300000;
+          bool sonda_ferma = !id(montaggio).state && ora - id(ultima_lettura) > 300000;
+          // quando la sonda torna dopo che la sicurezza ha spento la stufa,
+          // si riapplica l'obiettivo (come salumi_sensore_fermo in HA)
+          static bool fermata = false;
+          if (sonda_ferma) fermata = true;
+          else if (fermata && ora - id(ultima_lettura) < 120000) {
+            fermata = false;
+            id(ctrl_applica) = true;
+          }
+
+          // --- Stato del ciclo e fase -------------------------------------------
+          auto si = id(ctrl_stato).active_index();
+          int stato = si.has_value() ? (int) si.value() : 0;  // 0 spento, 1 preparazione, 2 ciclo
+          auto pi = id(ctrl_programma).active_index();
+          bool zanotti = pi.has_value() && pi.value() == 1;
+          bool artigianale = pi.has_value() && pi.value() == 2;
+
+          bool ora_ok = false;
+          int64_t adesso = 0;
+          auto ta = id(ora_ha).now();
+          if (ta.is_valid()) { ora_ok = true; adesso = (int64_t) ta.timestamp; }
+          else {
+            auto tr = id(rtc).now();
+            if (tr.is_valid()) { ora_ok = true; adesso = (int64_t) tr.timestamp; }
+          }
+
+          int step;
+          bool fase_tenuta = false;
+          if (stato == 0) step = -1;
+          else if (stato == 1) step = -2;
+          else if (!ora_ok) { step = id(ctrl_step); fase_tenuta = true; }
+          else {
+            double inizio = 1767225600.0 + (double) id(c_inizio).state;
+            double ore = ((double) adesso - inizio) / 3600.0;
+            double sg = id(c_ore_sg).state, opg = id(c_ore_giorno).state;
+            if (ore < sg) step = 0;
+            else {
+              double g = (ore - sg) / opg;
+              step = g >= 15.0 ? 16 : (int) g + 1;
+            }
+          }
+          if (!fase_tenuta) id(ctrl_step) = step;
+          bool in_ciclo = step >= 0 && step <= 16;
+
+          // --- Obiettivi della fase (tabelle di sensor.salumi_fase) -------------
+          static const float T_MORG[15] = {20, 18, 18, 16, 16, 14, 14, 12, 12, 12, 12, 12, 12, 12, 12};
+          static const float UR_MORG[15] = {72, 72, 74, 76, 78, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80};
+          static const float T_ZAN[15] = {19.5f, 17.5f, 15.5f, 14.5f, 13.5f, 12.5f, 12.5f, 12.5f,
+                                          12.5f, 12.5f, 12.5f, 12.5f, 12.5f, 12.5f, 12.5f};
+          static const float UR_ZAN[15] = {60, 65, 69, 73, 77, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80};
+          // Artigianale (27/12/2026): UR più alta, primi 3 giorni caldi per il nitrato
+          static const float T_ART[15] = {19, 18, 18, 16, 14, 13, 13, 12, 12, 12, 12, 12, 12, 12, 12};
+          static const float UR_ART[15] = {75, 76, 78, 80, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82};
+          const float *tab_t = zanotti ? T_ZAN : artigianale ? T_ART : T_MORG;
+          const float *tab_ur = zanotti ? UR_ZAN : artigianale ? UR_ART : UR_MORG;
+          float t_sg = zanotti ? 19.5f : artigianale ? 20.0f : 22.0f;   // preparazione e sgocciolamento
+          float ur_sg = zanotti ? 60.0f : artigianale ? 68.0f : 62.0f;  // sgocciolamento
+          float ob_t = NAN, ob_ur = NAN, base = NAN;
+          if (step == -2 || step == 0) ob_t = t_sg;
+          else if (step >= 1 && step <= 15) ob_t = tab_t[step - 1];
+          else if (step == 16) ob_t = id(c_stag_t).state;
+          if (step == 0) base = ur_sg;
+          else if (step >= 1 && step <= 15) base = tab_ur[step - 1];
+          else if (step == 16) base = (float) lroundf(id(c_stag_ur).state);
+          if (!isnan(base)) {
+            ob_ur = base + (float) lroundf(id(c_corr_ur).state);
+            if (ob_ur < 40.0f) ob_ur = 40.0f;
+            if (ob_ur > 95.0f) ob_ur = 95.0f;
+          }
+
+          // --- Anticondensa: margine SOLO della parete, spike scartati -----------
+          // (sensor.salumi_margine_condensa_parete e binary_sensor.salumi_umidificazione_bloccata)
+          if (!isnan(p) && !isnan(r)) {
+            bool spike = !isnan(t) && p > t + 2.0f && !isnan(id(ctrl_margine));
+            if (!spike) id(ctrl_margine) = p - r;
+          } else id(ctrl_margine) = NAN;
+          float m = id(ctrl_margine), s_um = id(a_margine).state;
+          if (isnan(m)) id(ctrl_bloccata) = false;
+          else if (m < s_um) id(ctrl_bloccata) = true;
+          else if (m > s_um + 0.5f) id(ctrl_bloccata) = false;
+          bool bloccata = id(ctrl_bloccata);
+
+          // --- Cantina ----------------------------------------------------------
+          auto ass = [](float tt, float hh) -> float {
+            if (isnan(tt) || isnan(hh)) return NAN;
+            return 6.112f * expf(17.67f * tt / (tt + 243.5f)) * hh * 2.1674f / (273.15f + tt);
+          };
+          float tc = id(c_cantina_t).state, uc = id(c_cantina_ur).state;
+          float eta_s = id(ctrl_cantina_ricevuta)
+              ? id(c_cantina_eta).state * 60.0f + (float) (ora - id(ctrl_cantina_ms)) / 1000.0f : NAN;
+          bool cantina_ok = !isnan(eta_s) && eta_s < 10800.0f && !isnan(tc) && !isnan(uc);
+          float ah_cam = ass(t, ur), ah_can = cantina_ok ? ass(tc, uc) : NAN;
+
+          uint32_t colpo_ms = (uint32_t) (id(a_colpo).state * 60000.0f);
+          uint32_t pausa_ms = (uint32_t) (id(a_pausa).state * 60000.0f);
+          uint32_t raff_ms = (uint32_t) (id(a_raffica).state * 60000.0f);
+          uint32_t pausa_raff_ms = (uint32_t) (id(c_pausa_raffica).state * 60000.0f);
+          char b[96];
+
+          // --- Umidificatori (igrostato a colpi) ---------------------------------
+          bool v1 = id(c_umid1_vuoto).state, v2 = id(c_umid2_vuoto).state;
+          int giusto = caldo ? 1 : 2, altro = 3 - giusto;
+          bool vuoto_g = giusto == 1 ? v1 : v2, vuoto_a = altro == 1 ? v1 : v2;
+          int scelto = !vuoto_g ? giusto : (!vuoto_a ? altro : id(ctrl_umid_ultimo));
+          bool w_u1 = false, w_u2 = false;
+          std::string ku;
+          if (!in_ciclo) ku = "spenti, fuori ciclo";
+          else if (!sonda_ok) ku = "spenti, sonda ferma";
+          else if (umid) {
+            uint32_t acceso = ora - id(umid_acceso);
+            int attivo = u1 ? 1 : 2;
+            if (bloccata) ku = "fine colpo: condensa";
+            else if (estr) ku = "fine colpo: estrattore";
+            else if (acceso + 2000 >= colpo_ms) ku = "fine colpo";
+            else if (ur >= ob_ur + 1.0f && acceso >= 60000) ku = "fine colpo: UR raggiunta";
+            else {
+              // cambio se la stufa ha cambiato stato da 1 min, o se quello
+              // acceso è segnato vuoto (salumi_umidificatore_segue_stufa)
+              int n = attivo;
+              if (attivo != scelto && (stufa_da >= 60000 || (attivo == 1 ? v1 : v2))) n = scelto;
+              if (n == 1) w_u1 = true; else w_u2 = true;
+              ku = n == attivo ? "colpo in corso" : "cambio umidificatore";
+            }
+          } else if (ur <= ob_ur - 1.5f) {
+            if (bloccata) ku = "bloccati: condensa";
+            else if (estr) ku = "fermi: estrattore acceso";
+            else if (ora - id(umid_spento) < pausa_ms - 5000) ku = "pausa tra i colpi";
+            else if (ora - id(estr_spento) < 600000) ku = "fermi: 10 min dopo la raffica";
+            else {
+              if (scelto == 1) w_u1 = true; else w_u2 = true;
+              ku = "nuovo colpo";
+            }
+          } else ku = "fermi, UR nel range";
+
+          // --- Ricambio (salumi_ricambio) ----------------------------------------
+          bool w_e = false;
+          std::string ke;
+          if (!in_ciclo) ke = "non lo tocco, fuori ciclo";
+          else if (estr) {
+            // +2 s: il giro è ogni 10 s e l'ora di accensione arriva qualche ms
+            // dopo, senza margine la raffica durava 250 s invece di 240 (25/12)
+            if (ora - id(estr_acceso) + 2000 < raff_ms) { w_e = true; ke = "raffica in corso"; }
+            else ke = "fine raffica";
+          } else if (!sonda_ok || isnan(ob_ur)) ke = "fermo, sonda ferma";
+          else {
+            uint32_t pausa_e = ora - id(estr_spento);
+            bool delta_ok = cantina_ok && !isnan(ah_cam) && !isnan(ah_can)
+                            && ah_cam - ah_can >= id(c_delta_ah).state;
+            const char *motivo = nullptr;
+            // "umido" solo se l'UR resta sopra la soglia per 1 min: la sonda
+            // balla di qualche decimo e, letta ogni 10 s, faceva il doppio
+            // delle raffiche di HA (25/12: 1,7/h contro 0,9/h)
+            static uint32_t sopra_da = 0;
+            bool sopra = ur > ob_ur + id(c_ist_estr).state;
+            if (!sopra) sopra_da = 0;
+            else if (sopra_da == 0) sopra_da = ora;
+            if (delta_ok && sopra && ora - sopra_da >= 60000) motivo = "umido";
+            else if (delta_ok && !isnan(m) && m < id(c_margine_estr).state
+                     && ur > ob_ur - id(c_ur_sotto).state) motivo = "condensa";
+            else if (!cantina_ok && ur > ob_ur + 5.0f && pausa_e >= 3600000) motivo = "a tempo";
+            if (motivo == nullptr) ke = "fermo";
+            else {
+              if (umid) ke = "aspetta: umidificatore acceso";
+              else if (ora - id(umid_spento) < 60000 + pausa_ms) ke = "aspetta: dopo il colpo";
+              else if (pausa_e < pausa_raff_ms) ke = "aspetta: pausa tra le raffiche";
+              else { w_e = true; ke = "raffica"; }
+              ke += " (";
+              ke += motivo;
+              ke += ")";
+            }
+          }
+          // mai insieme: se parte una raffica l'umidificatore aspetta
+          if (w_e && !estr && (w_u1 || w_u2)) {
+            w_u1 = w_u2 = false;
+            ku = "fermi: parte una raffica";
+          }
+
+          // --- Ventole (salumi_ventole) -------------------------------------------
+          // −1 = non le tocco (ciclo spento: restano a mano per le prove)
+          int w_v = -1;
+          bool stufa30 = caldo || stufa_da < 30000;
+          if (stato == 1) w_v = (int) id(c_vent_prep).state;
+          else if (in_ciclo) w_v = (!stufa30 && (w_u1 || w_u2)) ? (int) id(a_ventole).state : 0;
+
+          // --- Comando (solo con "Comanda la scheda" acceso) ----------------------
+          static int ap_step = -99;
+          static float ap_t = NAN;
+          if (comanda) {
+            // obiettivo della stufa (script.salumi_applica_setpoint): solo
+            // quando cambia, così le sicurezze che la spengono restano valide
+            bool cambia = id(ctrl_applica) || step != ap_step
+                          || (!isnan(ob_t) && (isnan(ap_t) || fabsf(ob_t - ap_t) > 0.01f));
+            if (cambia && !sonda_ferma) {
+              auto call = id(stufa).make_call();
+              if (step == -2 || in_ciclo) {
+                call.set_mode(climate::CLIMATE_MODE_HEAT);
+                call.set_target_temperature(ob_t);
+                ESP_LOGI("controllo", "Stufa: obiettivo %.1f °C (fase %d)", ob_t, step);
+              } else {
+                call.set_mode(climate::CLIMATE_MODE_OFF);
+                ESP_LOGI("controllo", "Stufa spenta (ciclo spento)");
+              }
+              call.perform();
+              // fuori ciclo l'igrostato è spento: umidificatori spenti una volta
+              if (!in_ciclo) {
+                if (u1) id(umidificatore_1).turn_off();
+                if (u2) id(umidificatore_2).turn_off();
+              }
+              // ciclo fermato (salumi_ferma_ciclo): estrattore e ventole spenti
+              if (step == -1 && ap_step != -1) {
+                if (estr) id(estrattore).turn_off();
+                id(ctrl_vent_pct) = 0;
+                id(ctrl_ventole).execute();
+              }
+              ap_step = step;
+              ap_t = ob_t;
+              id(ctrl_applica) = false;
+            }
+            if (in_ciclo) {
+              if (!w_e && estr) id(estrattore).turn_off();
+              // cambio di umidificatore: il colpo continua, non riparte
+              uint32_t inizio_colpo = id(umid_acceso);
+              bool cambio = umid && (w_u1 || w_u2);
+              if (!w_u1 && u1) id(umidificatore_1).turn_off();
+              if (!w_u2 && u2) id(umidificatore_2).turn_off();
+              if (w_u1 && !u1) id(umidificatore_1).turn_on();
+              if (w_u2 && !u2) id(umidificatore_2).turn_on();
+              if (cambio && ((w_u1 && !u1) || (w_u2 && !u2))) id(umid_acceso) = inizio_colpo;
+              if (w_e && !estr) id(estrattore).turn_on();
+            }
+            if (w_v >= 0) {
+              int adesso_v = id(ventole).state ? id(ventole).speed : 0;
+              if (!id(ctrl_ventole).is_running() && w_v != adesso_v) {
+                id(ctrl_vent_pct) = w_v;
+                id(ctrl_ventole).execute();
+              }
+            }
+            // ventola sotto 80 giri per 2 min: una nuova spinta (salumi_ventole_ferme)
+            static uint32_t lente_da = 0;
+            static bool lente_prima = false, rispinta = false;
+            float g1 = id(giri_ventola_1).state, g2 = id(giri_ventola_2).state;
+            bool lente = (stato == 1 || in_ciclo) && id(ventole).state
+                         && ((!isnan(g1) && g1 < 80.0f) || (!isnan(g2) && g2 < 80.0f));
+            if (lente) {
+              if (!lente_prima) { lente_prima = true; lente_da = ora; }
+              if (!rispinta && ora - lente_da >= 120000 && !id(ctrl_ventole).is_running()) {
+                rispinta = true;
+                id(ctrl_vent_pct) = id(ventole).speed;
+                ESP_LOGW("controllo", "Ventola sotto 80 giri da 2 min: nuova spinta");
+                id(ctrl_ventole).execute();
+              }
+            } else { lente_prima = false; rispinta = false; }
+          } else {
+            ap_step = -99;
+          }
+
+          // --- Pubblicazione: solo quando la decisione cambia -----------------------
+          std::string chiave;
+          snprintf(b, sizeof(b), "%d|%d|%d|%d%d%d|%d|%d%d%d%d|%d|%d|", comanda, stato, step,
+                   w_u1, w_u2, w_e, w_v, ora_ok, fase_tenuta, cantina_ok, sonda_ok,
+                   isnan(ob_t) ? -999 : (int) lroundf(ob_t * 10.0f),
+                   isnan(ob_ur) ? -999 : (int) lroundf(ob_ur));
+          chiave = b;
+          chiave += ku;
+          chiave += "|";
+          chiave += ke;
+          static std::string chiave_prima;
+          if (chiave == chiave_prima) return;
+          chiave_prima = chiave;
+
+          std::string txt = comanda ? "Comando, " : "Ombra, ";
+          if (step == -2) txt += "preparazione";
+          else if (step == -1) txt += "spento";
+          else if (step == 0) txt += "sgocciolamento";
+          else if (step == 16) txt += "stagionatura";
+          else { snprintf(b, sizeof(b), "giorno %d", step); txt += b; }
+          if (!isnan(ob_t)) { snprintf(b, sizeof(b), " %.1f C", ob_t); txt += b; }
+          if (!isnan(ob_ur)) { snprintf(b, sizeof(b), " %.0f%%", ob_ur); txt += b; }
+          if (fase_tenuta) txt += " (senza ora: fase tenuta)";
+          txt += ". Umid: ";
+          txt += ku;
+          if (w_u1 || w_u2) txt += w_u1 ? " (1)" : " (2)";
+          if (in_ciclo && sonda_ok) {
+            snprintf(b, sizeof(b), " [UR %.1f, margine %.1f]", ur, m);
+            txt += b;
+          }
+          txt += ". Estr: ";
+          txt += ke;
+          if (in_ciclo && sonda_ok && !estr && ke != "fermo, sonda ferma") {
+            if (cantina_ok) snprintf(b, sizeof(b), " [AH %.2f/%.2f]", ah_cam, ah_can);
+            else snprintf(b, sizeof(b), " [cantina non valida]");
+            txt += b;
+          }
+          txt += ". Vent: ";
+          if (w_v < 0) txt += "non le tocco";
+          else { snprintf(b, sizeof(b), "%d%%", w_v); txt += b; }
+          if (txt.size() > 250) txt.resize(250);
+
+          ESP_LOGI("controllo", "%s", txt.c_str());
+          id(s_decisione).publish_state(txt);
+          id(s_vuole_estr).publish_state(w_e);
+          id(s_vuole_u1).publish_state(w_u1);
+          id(s_vuole_u2).publish_state(w_u2);
+          id(s_vuole_vent).publish_state(w_v > 0);
+          id(s_obiettivo_t).publish_state(ob_t);
+          id(s_obiettivo_ur).publish_state(ob_ur);
+          id(s_fase).publish_state((float) step);

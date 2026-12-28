@@ -36,7 +36,8 @@ echo "$RIGA" > "$CRON/root" || { echo "ERRORE: non riesco a scrivere $CRON/root"
 echo root > "$CRON/cron.update"
 
 if flock -n "$LOCK" true; then
-  nohup flock -n "$LOCK" crond -f -c "$CRON" -L "$LOGCRON" >/dev/null 2>&1 &
+  # setsid: crond sopravvive anche se lo lancia un compito headless (rilancio automatico da HA)
+  nohup setsid flock -n "$LOCK" crond -f -c "$CRON" -L "$LOGCRON" >/dev/null 2>&1 &
   sleep 2
 fi
 

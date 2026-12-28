@@ -5,7 +5,7 @@
 # collaudo; dopo il collaudo, con le soglie tarate, passano nel firmware.
 # Senza HA la Waveshare tiene stufa e sicurezze, ma non fa ricambi.
 #
-# - Ricambio (estrattore a raffiche), solo a ciclo avviato (step 0-15):
+# - Ricambio (estrattore a raffiche), solo a ciclo avviato (step 0-16, 16 = stagionatura):
 #     a) troppo umido: UR > obiettivo + isteresi;
 #     b) rischio condensa: margine < soglia, anche con UR nel target, ma non
 #        sotto obiettivo − "UR sotto obiettivo max";
@@ -13,22 +13,26 @@
 #     "Δ umidità assoluta minima", con umidificatori spenti e dopo la pausa.
 #     Cantina senza dati da 3 h: una raffica all'ora se UR > obiettivo + 5.
 # - Anticondensa: l'umidificatore non parte se il margine di condensa (parete
-#   o pavimento più freddo − rugiada) è sotto la soglia; riparte 0,5 °C sopra.
+#   − rugiada; dal 12/12 solo parete, non più pavimento) è sotto la soglia; riparte 0,5 °C sopra.
 #   La sonda di parete è in basso, nel punto più freddo: è una misura
 #   prudente (29/11: margine −1,5 °C senza condensa visibile).
 # - Umidificatori (dal 29/11): il 2 ha il tubo dietro una ventola e si usa a
 #   stufa spenta, l'1 manda la nebbia verso la stufa e si usa a stufa accesa
 #   (la scelta la fa switch.salumi_umidificatore in salumi.yaml). Mentre
 #   umidifica (e 1 min dopo) le ventole sono al PWM di lavoro. Se a stufa
-#   spenta deve lavorare l'1 (il 2 è vuoto), si accende la lampada 1, salvo
-#   T > obiettivo + 1 °C.
+#   spenta deve lavorare l'1 (il 2 è vuoto) lavora senza lampada: dal 12/12
+#   la lampada non si accende mai per umidificare. Se il termostato spegne
+#   mentre lavora l'1, il colpo dopo passa al 2 con le ventole.
 # - Colpi (dal 29/11): l'umidificatore lavora "colpo" minuti e poi sta fermo
 #   "pausa" minuti, così la sonda fa in tempo a vedere la nebbia e non si
 #   supera l'obiettivo. L'igrostato decide se serve; i colpi lo spezzettano.
 #   Le ventole (e la lampada, se serve) restano accese anche nella pausa.
-# - Ventole: ciclo lavoro/pausa; nella preparazione cella (camera vuota)
+# - Ventole: nella preparazione cella (camera vuota)
 #   sempre accese al PWM di preriscaldo. Sotto il 30 % non partono da ferme:
 #   partenza a spinta, e nuova spinta se una rallenta sotto 80 giri.
+#   A ciclo avviato accese SOLO a stufa spenta e umidificatore acceso (utente,
+#   10/12 e 17/12): niente ricircolo orario (provato 16-17/12 e tolto) né
+#   raffiche. salumi_ventole_lavoro/pausa non sono usati.
 # Fuori dal ciclo e dalla preparazione nessuna automazione tocca estrattore
 # e ventole: restano comandabili a mano per le prove.
 # =============================================================================
@@ -168,6 +172,27 @@ input_boolean:
     icon: mdi:heat-wave
 
 template:
+  # Margine di condensa SOLO sulla parete (utente, 12/12): il pavimento lo
+  # asciuga l'utente col panno e sta nello strato d'aria bassa, più fredda;
+  # bloccava l'umidificatore quasi sempre. Quello del firmware (min parete e
+  # pavimento) resta come "Margine di condensa" del nodo, solo da guardare.
+  # Le letture della parete più calde dell'aria di oltre 2 °C sono gli spike
+  # da ~25 °C delle DS18B20 clone: si tiene il valore di prima.
+  - sensor:
+      - name: Salumi margine condensa parete
+        unique_id: salumi_margine_condensa_parete
+        unit_of_measurement: "°C"
+        state_class: measurement
+        icon: mdi:wall
+        availability: >
+          {{ has_value('sensor.cantina_camera_salumi_temperatura_parete')
+             and has_value('sensor.cantina_camera_salumi_punto_di_rugiada_camera') }}
+        state: >
+          {% set p = states('sensor.cantina_camera_salumi_temperatura_parete') | float %}
+          {% set a = states('sensor.cantina_camera_salumi_temperatura_camera') | float(99) %}
+          {% set r = states('sensor.cantina_camera_salumi_punto_di_rugiada_camera') | float %}
+          {% if p > a + 2 and this.state | is_number %}{{ this.state }}
+          {% else %}{{ (p - r) | round(2) }}{% endif %}
   - binary_sensor:
       # Con isteresi di 0,5 °C. Senza sonde di parete e pavimento non blocca
       # (c'è già l'allarme "nodo camera non risponde").
@@ -176,14 +201,14 @@ template:
         icon: mdi:water-off
         device_class: problem
         state: >
-          {% set m = states('sensor.cantina_camera_salumi_margine_di_condensa') | float(none) %}
+          {% set m = states('sensor.salumi_margine_condensa_parete') | float(none) %}
           {% set s = states('input_number.salumi_margine_umidificatore') | float(0.5) %}
           {% if m is none %}false
           {% elif m < s %}true
           {% elif m > s + 0.5 %}false
           {% else %}{{ this.state == 'on' }}{% endif %}
         attributes:
-          margine: "{{ states('sensor.cantina_camera_salumi_margine_di_condensa') }}"
+          margine: "{{ states('sensor.salumi_margine_condensa_parete') }}"
 
       # Cantina utilizzabile per decidere i ricambi: Shelly aggiornato da < 3 h
       - name: Salumi dato cantina valido
@@ -204,6 +229,9 @@ script:
       pct:
         description: "Velocità in % (0 = spente)"
     sequence:
+      - if: "{{ is_state('switch.cantina_camera_salumi_comanda_la_scheda', 'on') }}"
+        then:
+          - stop: comanda la scheda
       - variables:
           p: "{{ pct | int(0) }}"
           spinta: "{{ states('input_number.salumi_ventole_pwm_spinta') | int(30) }}"
@@ -247,7 +275,7 @@ automation:
       ah_camera: "{{ states('sensor.salumi_umidita_assoluta_camera') | float(none) }}"
       ah_cantina: "{{ states('sensor.salumi_umidita_assoluta_cantina') | float(none) }}"
       cantina_ok: "{{ is_state('binary_sensor.salumi_dato_cantina_valido', 'on') }}"
-      margine: "{{ states('sensor.cantina_camera_salumi_margine_di_condensa') | float(none) }}"
+      margine: "{{ states('sensor.salumi_margine_condensa_parete') | float(none) }}"
       pausa_s: >
         {{ (now() - states.switch.cantina_camera_salumi_estrattore.last_changed).total_seconds()
            if is_state('switch.cantina_camera_salumi_estrattore', 'off') else 0 }}
@@ -264,8 +292,10 @@ automation:
         {% elif not cantina_ok and ur > obiettivo + 5 and pausa_s >= 3600 %}a tempo
         {% endif %}
     conditions:
-      - "{{ 0 <= step <= 15 }}"
+      - "{{ 0 <= step <= 16 }}"
       - "{{ motivo | trim != '' }}"
+      # "Comanda la scheda" acceso: lo fa la Waveshare (24/12)
+      - "{{ not is_state('switch.cantina_camera_salumi_comanda_la_scheda', 'on') }}"
       - condition: state
         entity_id: switch.salumi_umidificatore
         state: "off"
@@ -287,7 +317,9 @@ automation:
           entity_id: switch.cantina_camera_salumi_estrattore
       - delay:
           minutes: "{{ durata }}"
+      # Se la scheda è giù il comando fallisce: ci pensa la guardia qui sotto
       - action: switch.turn_off
+        continue_on_error: true
         target:
           entity_id: switch.cantina_camera_salumi_estrattore
       # Portata stimata dal calo dell'umidità assoluta (per difetto: i salami
@@ -307,6 +339,253 @@ automation:
             raffica di {{ durata }} min ({{ motivo | trim }}): UR {{ ur }} % (obiettivo {{ obiettivo }}),
             acqua nell'aria {{ ah0 }} → {{ ah1 }} g/m³, cantina {{ ah_cantina }},
             margine condensa {{ margine }} °C, portata stimata {{ portata | trim }} m³/h
+
+  # --- Guardia: estrattore o umidificatore rimasti accesi ----------------------
+  # 22-23/12: la rete è caduta mentre finiva una raffica, lo spegnimento è
+  # andato perso e l'estrattore è rimasto acceso 7 ore (UR 81 → 63 %, con gli
+  # umidificatori bloccati). Ogni minuto: se un relè è acceso da più della sua
+  # durata + 1 min lo spengo e riprovo finché non risulta spento.
+  - id: salumi_guardia_attuatori
+    alias: Salumi - guardia attuatori rimasti accesi
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: time_pattern
+        minutes: "/1"
+    conditions:
+      - "{{ is_state('input_boolean.salumi_ciclo_attivo', 'on') or is_state('input_boolean.salumi_preparazione', 'on') }}"
+    variables:
+      raffica_s: "{{ states('input_number.salumi_durata_raffica') | float(3) * 60 + 60 }}"
+      colpo_min: "{{ states('input_number.salumi_colpo_on') | float(0) }}"
+      estrattore: >
+        {% set s = states.switch.cantina_camera_salumi_estrattore %}
+        {{ s is not none and s.state == 'on' and (now() - s.last_changed).total_seconds() > raffica_s }}
+      umidificatore: >
+        {% set ns = namespace(lungo=false) %}
+        {% if colpo_min > 0 %}
+          {% for e in ['switch.cantina_camera_salumi_umidificatore_1', 'switch.cantina_camera_salumi_umidificatore_2'] %}
+            {% set s = states[e] %}
+            {% if s is not none and s.state == 'on' and (now() - s.last_changed).total_seconds() > colpo_min * 60 + 60 %}
+              {% set ns.lungo = true %}
+            {% endif %}
+          {% endfor %}
+        {% endif %}
+        {{ ns.lungo }}
+    actions:
+      - if: "{{ estrattore }}"
+        then:
+          - repeat:
+              sequence:
+                - action: switch.turn_off
+                  continue_on_error: true
+                  target:
+                    entity_id: switch.cantina_camera_salumi_estrattore
+                - delay:
+                    seconds: 20
+              until: "{{ is_state('switch.cantina_camera_salumi_estrattore', 'off') or repeat.index >= 5 }}"
+          - action: script.salumi_avviso
+            data:
+              titolo: "Salumi: estrattore spento dalla guardia"
+              messaggio: >
+                L'estrattore era acceso oltre la durata della raffica (comando di spegnimento perso?).
+                {{ 'Spento.' if is_state('switch.cantina_camera_salumi_estrattore', 'off')
+                   else 'NON risponde: controlla la scheda e, se gira ancora, staccalo a mano.' }}
+              priorita: 1
+      - if: "{{ umidificatore }}"
+        then:
+          - repeat:
+              sequence:
+                - action: switch.turn_off
+                  continue_on_error: true
+                  target:
+                    entity_id:
+                      - switch.cantina_camera_salumi_umidificatore_1
+                      - switch.cantina_camera_salumi_umidificatore_2
+                - delay:
+                    seconds: 20
+              until: >
+                {{ (is_state('switch.cantina_camera_salumi_umidificatore_1', 'off')
+                    and is_state('switch.cantina_camera_salumi_umidificatore_2', 'off'))
+                   or repeat.index >= 5 }}
+          - action: script.salumi_avviso
+            data:
+              titolo: "Salumi: umidificatore spento dalla guardia"
+              messaggio: >
+                Un umidificatore era acceso oltre la durata del colpo (comando di spegnimento perso?).
+                {{ 'Spento.' if is_state('switch.cantina_camera_salumi_umidificatore_1', 'off')
+                   and is_state('switch.cantina_camera_salumi_umidificatore_2', 'off')
+                   else 'NON risponde: controlla la scheda.' }}
+              priorita: 1
+
+  # --- Valori per la scheda (timer dei relè e autonomia senza HA) ------------
+  # Il firmware (salumi-camera.yaml, dal 23/12) spegne da solo i relè dopo la
+  # raffica + 1 min o il colpo + 30 s, e senza HA da 5 min governa l'umidità
+  # da solo con questi valori, che tiene salvati.
+  - id: salumi_sincronizza_scheda
+    alias: Salumi - valori per la scheda del quadro
+    mode: queued
+    max: 5
+    triggers:
+      - trigger: state
+        entity_id: humidifier.salumi_umidita
+        attribute: humidity
+      - trigger: state
+        entity_id:
+          - input_number.salumi_colpo_on
+          - input_number.salumi_colpo_pausa
+          - input_number.salumi_durata_raffica
+          - input_number.salumi_margine_umidificatore
+          - input_number.salumi_ventole_pwm
+          # controllo completo (firmware camera-controllo.yaml, dal 24/12)
+          - input_boolean.salumi_ciclo_attivo
+          - input_boolean.salumi_preparazione
+          - input_datetime.salumi_inizio_ciclo
+          - input_select.salumi_programma
+          - input_number.salumi_ore_sgocciolamento
+          - input_number.salumi_ore_per_giorno
+          - input_number.salumi_correzione_ur
+          - input_number.salumi_stagionatura_temp
+          - input_number.salumi_stagionatura_ur
+          - input_number.salumi_isteresi_ur_estrattore
+          - input_number.salumi_delta_ah_min
+          - input_number.salumi_pausa_raffica
+          - input_number.salumi_margine_estrattore
+          - input_number.salumi_ur_sotto_target_max
+          - input_number.salumi_ventole_pwm_spinta
+          - input_number.salumi_ventole_pwm_preriscaldo
+          - input_boolean.salumi_umidificatore_1_vuoto
+          - input_boolean.salumi_umidificatore_2_vuoto
+          - sensor.shelly_h_t_cantina_temperature
+          - sensor.shelly_h_t_cantina_humidity
+      - trigger: state
+        entity_id: climate.cantina_camera_salumi_stufa
+        from: unavailable
+        for: "00:00:20"
+      - trigger: homeassistant
+        event: start
+      - trigger: time_pattern
+        minutes: "/30"
+    variables:
+      p: number.cantina_camera_salumi_
+      valori:
+        autonomia_obiettivo_ur: "{{ state_attr('humidifier.salumi_umidita', 'humidity') | float(80) }}"
+        # colpo 0 = continuo: alla scheda 10 min (il keep_alive lo riaccende)
+        autonomia_durata_colpo: >
+          {% set c = states('input_number.salumi_colpo_on') | float(1) %}{{ c if c > 0 else 10 }}
+        autonomia_pausa_colpo: "{{ states('input_number.salumi_colpo_pausa') | float(4) }}"
+        autonomia_durata_raffica: "{{ states('input_number.salumi_durata_raffica') | float(4) }}"
+        autonomia_margine_umidificatore: "{{ states('input_number.salumi_margine_umidificatore') | float(0.5) }}"
+        autonomia_ventole: "{{ states('input_number.salumi_ventole_pwm') | float(30) }}"
+        # inizio ciclo in secondi dal 01/01/2026 UTC (precisione del float a 32 bit)
+        controllo_inizio_ciclo: "{{ (state_attr('input_datetime.salumi_inizio_ciclo', 'timestamp') | float(1767225600) - 1767225600) | round(0) }}"
+        controllo_ore_sgocciolamento: "{{ states('input_number.salumi_ore_sgocciolamento') | float(12) }}"
+        controllo_ore_per_giorno: "{{ states('input_number.salumi_ore_per_giorno') | float(24) }}"
+        controllo_correzione_ur: "{{ states('input_number.salumi_correzione_ur') | float(0) }}"
+        controllo_stagionatura_temperatura: "{{ states('input_number.salumi_stagionatura_temp') | float(12) }}"
+        controllo_stagionatura_ur: "{{ states('input_number.salumi_stagionatura_ur') | float(80) }}"
+        controllo_ricambio_sopra_obiettivo_di: "{{ states('input_number.salumi_isteresi_ur_estrattore') | float(1.5) }}"
+        controllo_differenza_umidita_assoluta_minima: "{{ states('input_number.salumi_delta_ah_min') | float(0.7) }}"
+        controllo_pausa_tra_le_raffiche: "{{ states('input_number.salumi_pausa_raffica') | float(4) }}"
+        controllo_ricambio_se_margine_condensa_sotto: "{{ states('input_number.salumi_margine_estrattore') | float(0) }}"
+        controllo_ur_sotto_obiettivo_max: "{{ states('input_number.salumi_ur_sotto_target_max') | float(3) }}"
+        controllo_ventole_pwm_di_partenza: "{{ states('input_number.salumi_ventole_pwm_spinta') | float(30) }}"
+        controllo_ventole_pwm_preparazione: "{{ states('input_number.salumi_ventole_pwm_preriscaldo') | float(100) }}"
+      stato_ciclo: >
+        {% if is_state('input_boolean.salumi_ciclo_attivo', 'on') %}ciclo
+        {% elif is_state('input_boolean.salumi_preparazione', 'on') %}preparazione
+        {% else %}spento{% endif %}
+    actions:
+      - repeat:
+          for_each: "{{ valori | dictsort | list }}"
+          sequence:
+            - variables:
+                e: "{{ p ~ repeat.item[0] }}"
+            - if: >
+                {{ has_value(e) and (states(e) | float(-99999) - repeat.item[1] | float(0)) | abs > 0.01 }}
+              then:
+                - action: number.set_value
+                  continue_on_error: true
+                  target:
+                    entity_id: "{{ e }}"
+                  data:
+                    value: "{{ repeat.item[1] }}"
+      - if: "{{ has_value('select.cantina_camera_salumi_controllo_stato_ciclo') and states('select.cantina_camera_salumi_controllo_stato_ciclo') != stato_ciclo | trim }}"
+        then:
+          - action: select.select_option
+            continue_on_error: true
+            target:
+              entity_id: select.cantina_camera_salumi_controllo_stato_ciclo
+            data:
+              option: "{{ stato_ciclo | trim }}"
+      - if: "{{ has_value('select.cantina_camera_salumi_controllo_programma') and has_value('input_select.salumi_programma') and states('select.cantina_camera_salumi_controllo_programma') != states('input_select.salumi_programma') }}"
+        then:
+          - action: select.select_option
+            continue_on_error: true
+            target:
+              entity_id: select.cantina_camera_salumi_controllo_programma
+            data:
+              option: "{{ states('input_select.salumi_programma') }}"
+      - repeat:
+          for_each: ["1", "2"]
+          sequence:
+            - variables:
+                e: "switch.cantina_camera_salumi_controllo_umidificatore_{{ repeat.item }}_vuoto"
+                vuoto: "{{ is_state('input_boolean.salumi_umidificatore_' ~ repeat.item ~ '_vuoto', 'on') }}"
+            - if: "{{ has_value(e) and is_state(e, 'on') != vuoto }}"
+              then:
+                - action: "switch.turn_{{ 'on' if vuoto else 'off' }}"
+                  continue_on_error: true
+                  target:
+                    entity_id: "{{ e }}"
+      # Cantina: temperatura e umidità, per ULTIMA l'età del dato (fa ripartire
+      # il conteggio sulla scheda: vale se età + tempo trascorso < 3 h)
+      - variables:
+          sh: "{{ states.sensor.shelly_h_t_cantina_humidity }}"
+      - if: >
+          {{ has_value('number.cantina_camera_salumi_controllo_cantina_eta_dato')
+             and has_value('sensor.shelly_h_t_cantina_temperature')
+             and has_value('sensor.shelly_h_t_cantina_humidity') }}
+        then:
+          - action: number.set_value
+            continue_on_error: true
+            target:
+              entity_id: number.cantina_camera_salumi_controllo_cantina_temperatura
+            data:
+              value: "{{ states('sensor.shelly_h_t_cantina_temperature') | float }}"
+          - action: number.set_value
+            continue_on_error: true
+            target:
+              entity_id: number.cantina_camera_salumi_controllo_cantina_umidita
+            data:
+              value: "{{ states('sensor.shelly_h_t_cantina_humidity') | float }}"
+          - action: number.set_value
+            continue_on_error: true
+            target:
+              entity_id: number.cantina_camera_salumi_controllo_cantina_eta_dato
+            data:
+              value: "{{ ((now() - states.sensor.shelly_h_t_cantina_humidity.last_reported).total_seconds() / 60) | round(1) }}"
+
+  # La scheda ha lavorato da sola: senza HA da oltre 5 min entra in autonomia
+  - id: salumi_scheda_autonoma
+    alias: Salumi - la scheda ha lavorato da sola
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: climate.cantina_camera_salumi_stufa
+        from: unavailable
+        for: "00:00:30"
+    conditions:
+      - "{{ is_state('input_boolean.salumi_ciclo_attivo', 'on') or is_state('input_boolean.salumi_preparazione', 'on') }}"
+      - "{{ (trigger.to_state.last_changed - trigger.from_state.last_changed).total_seconds() > 330 }}"
+    actions:
+      - action: script.salumi_avviso
+        data:
+          titolo: "Salumi: la scheda del quadro è tornata"
+          messaggio: >
+            La Waveshare è rimasta senza HA per circa
+            {{ ((trigger.to_state.last_changed - trigger.from_state.last_changed).total_seconds() / 60) | round(0) | int }} min:
+            dopo i primi 5 ha governato l'umidità da sola. Ora comanda di nuovo HA.
+          priorita: 0
 
   # --- Anticondensa: spegne l'umidificatore appena scatta il blocco ----------
   - id: salumi_umidificazione_bloccata
@@ -331,7 +610,7 @@ automation:
           entity_id: binary_sensor.salumi_umidificazione_bloccata
           message: >
             umidificatore bloccato: margine di condensa
-            {{ states('sensor.cantina_camera_salumi_margine_di_condensa') }} °C
+            {{ states('sensor.salumi_margine_condensa_parete') }} °C
             (UR {{ states('sensor.cantina_camera_salumi_umidita_camera') }} %)
 
   # Conflitto: pareti troppo fredde per l'umidità del programma da più di 1 h
@@ -343,12 +622,12 @@ automation:
     triggers:
       - trigger: template
         value_template: >
-          {% set m = states('sensor.cantina_camera_salumi_margine_di_condensa') | float(99) %}
+          {% set m = states('sensor.salumi_margine_condensa_parete') | float(99) %}
           {% set ur = states('sensor.cantina_camera_salumi_umidita_camera') | float(0) %}
           {% set ob = state_attr('sensor.salumi_fase', 'ur_target') | float(0) %}
           {% set ah_c = states('sensor.salumi_umidita_assoluta_camera') | float(0) %}
           {% set ah_k = states('sensor.salumi_umidita_assoluta_cantina') | float(99) %}
-          {{ 0 <= state_attr('sensor.salumi_fase', 'step') | int(-1) <= 15
+          {{ 0 <= state_attr('sensor.salumi_fase', 'step') | int(-1) <= 16
              and m < states('input_number.salumi_margine_umidificatore') | float(0.5)
              and (ur <= ob - states('input_number.salumi_ur_sotto_target_max') | float(3)
                   or ah_c - ah_k < states('input_number.salumi_delta_ah_min') | float(1)) }}
@@ -359,7 +638,7 @@ automation:
           titolo: "Salumi: conflitto di condensa"
           messaggio: >
             Da un'ora le pareti sono troppo fredde per l'umidità della camera
-            (margine {{ states('sensor.cantina_camera_salumi_margine_di_condensa') }} °C,
+            (margine {{ states('sensor.salumi_margine_condensa_parete') }} °C,
             UR {{ states('sensor.cantina_camera_salumi_umidita_camera') }} % su obiettivo
             {{ state_attr('sensor.salumi_fase', 'ur_target') }} %) e il ricambio non può
             asciugare di più (UR già al minimo consentito o cantina non più asciutta).
@@ -398,7 +677,10 @@ automation:
                and (now() - states.switch.cantina_camera_salumi_umidificatore_1.last_changed).total_seconds() < dopo) }}
       t: "{{ states('sensor.cantina_camera_salumi_temperatura_camera') | float(99) }}"
       t_ob: "{{ state_attr('sensor.salumi_fase', 'temp_target') | float(0) }}"
-      vuole: "{{ 0 <= step <= 15 and umidifica and t < t_ob + 1 }}"
+      # Dal 12/12 (utente): non esiste la "lampada dell'umidificatore", esiste
+      # l'umidificatore della lampada. La lampada non si accende mai per
+      # umidificare; resta solo lo spegnimento se era rimasta accesa.
+      vuole: "{{ false }}"
     actions:
       - choose:
           - conditions:
@@ -526,35 +808,34 @@ automation:
         entity_id:
           - switch.salumi_umidificatore
           - switch.cantina_camera_salumi_estrattore
+          - binary_sensor.salumi_stufa_accesa
           - input_boolean.salumi_preparazione
           - input_boolean.salumi_ciclo_attivo
     variables:
       step: "{{ state_attr('sensor.salumi_fase', 'step') | int(-1) }}"
+      # A ciclo avviato le ventole girano SOLO mentre umidifica a stufa spenta
+      # (utente, 10/12): niente con le raffiche né lavoro orario; la stufa
+      # accesa muove già l'aria.
+      # Stufa spenta da almeno 30 s: a fine colpo la lampada si spegne e
+      # riaccende in 0,1 s e le ventole partivano per un istante (12/12).
+      stufa: >
+        {{ is_state('binary_sensor.salumi_stufa_accesa', 'on')
+           or (now() - states.binary_sensor.salumi_stufa_accesa.last_changed).total_seconds() < 30 }}
       prep: "{{ is_state('input_boolean.salumi_preparazione', 'on') and not is_state('input_boolean.salumi_ciclo_attivo', 'on') }}"
-      lavoro: "{{ states('input_number.salumi_ventole_lavoro') | int(5) }}"
-      pausa: "{{ states('input_number.salumi_ventole_pausa') | int(55) }}"
-      inizio: "{{ state_attr('input_datetime.salumi_inizio_ciclo', 'timestamp') | float(0) }}"
-      in_lavoro: >
-        {% set periodo = lavoro + pausa %}
-        {{ lavoro > 0 and (periodo == lavoro
-           or (((as_timestamp(now()) - inizio) / 60) | int) % periodo < lavoro) }}
-      # Mentre umidifica, 1 min dopo e nelle pause tra i colpi
-      dopo: >
-        {{ 60 + (states('input_number.salumi_colpo_pausa') | float(4) * 60
-                 if states('input_number.salumi_colpo_on') | float(0) > 0 else 0) }}
-      umidifica: >
-        {{ is_state('switch.salumi_umidificatore', 'on')
-           or (now() - states.switch.salumi_umidificatore.last_changed).total_seconds() < dopo }}
+      # Solo mentre il relè dell'umidificatore è acceso: niente coda dopo il
+      # colpo né pause tra i colpi (utente, 10/12 11:45).
+      umidifica: "{{ is_state('switch.salumi_umidificatore', 'on') }}"
       vuole: >
         {% if prep %}{{ states('input_number.salumi_ventole_pwm_preriscaldo') | int(100) }}
-        {% elif 0 <= step <= 15 and (umidifica or in_lavoro
-              or is_state('switch.cantina_camera_salumi_estrattore', 'on')) %}{{ states('input_number.salumi_ventole_pwm') | int(20) }}
+        {% elif 0 <= step <= 16 and not stufa and umidifica %}{{ states('input_number.salumi_ventole_pwm') | int(20) }}
         {% else %}0{% endif %}
       adesso: >
         {{ state_attr('fan.cantina_camera_salumi_ventole_ricircolo', 'percentage') | int(0)
            if is_state('fan.cantina_camera_salumi_ventole_ricircolo', 'on') else 0 }}
     conditions:
-      - "{{ prep or 0 <= step <= 15 }}"
+      - "{{ prep or 0 <= step <= 16 }}"
+      # "Comanda la scheda" acceso: lo fa la Waveshare (24/12)
+      - "{{ not is_state('switch.cantina_camera_salumi_comanda_la_scheda', 'on') }}"
       - "{{ vuole | int != adesso | int }}"
     actions:
       - action: script.turn_on

@@ -265,6 +265,31 @@ Valori di set del manuale Zanotti SAS/SAR MicroSAS, in HA come programma
   più (Zanotti spende). Il programma va scelto a parità di risultato su
   condensa e prodotto.
 
+### Programma Artigianale (27/12/2026)
+
+Deciso con l'utente dopo il primo lotto (Morganline, 07/12/2026). Il calo del
+pilota è finito 6 punti sopra l'atteso, quasi tutto nei primi 5 giorni: il
+giorno 1 l'UR reale era ~70 % contro 77, per le raffiche anticondensa. I
+cacciatorini sono usciti con il budello secco e schiacciato.
+
+| Giorno | Morganline | Artigianale | Rugiada Artigianale |
+|---|---|---|---:|
+| Sgocciolamento | 22 / 62, 12 h | 20 / 68, **8 h** (impostare `ore_sgocciolamento`) | 13,9 °C |
+| 1 | 20 / 72 | 19 / 75 | 14,5 °C |
+| 2 | 18 / 72 | 18 / 76 | 13,7 °C |
+| 3 | 18 / 74 | 18 / 78 | 14,1 °C |
+| 4 | 16 / 76 | 16 / 80 | 12,5 °C |
+| 5 | 16 / 78 | 14 / 82 | 11,0 °C |
+| 6–7 | 14 / 80 | 13 / 82 | 10,0 °C |
+| 8–15 | 12 / 80 | 12 / 82 | 9,0 °C |
+
+- **Nitrato:** l'utente usa 7,5 g di salnitro ogni 100 kg
+  (75 mg/kg, metà del massimo), 0,5 g/kg di zucchero, sale 21 g/kg, niente starter. Servono i primi giorni sopra i 18 °C: qui
+  circa 3,5 giorni. Toglierlo del tutto è sconsigliato (botulino).
+- **Cacciatorini:** secondo pilota tra i cacciatorini, da togliere quando sono
+  pronti (probabilmente giorno 12–14), senza aspettare i salami.
+- **Stagionatura:** 12 °C / 82–84 %.
+
 ## Fuori dall'impianto
 
 - **Lavare con acqua e aceto** prima della stagione anche la **struttura in
@@ -345,3 +370,24 @@ Valori di set del manuale Zanotti SAS/SAR MicroSAS, in HA come programma
   esattamente si decide col test delle pareti.
 - **Programma**: Morganline o Zanotti, dopo il test delle pareti; a parità di
   risultato quello che consuma meno.
+
+## Per il prossimo ciclo (dal collaudo dell'8/12/2026)
+
+- **Stufa a gradini**: la stufa è stata modificata apposta per comandare le
+  tre lampade una per una, ma il termostato della scheda le accende e spegne
+  ancora tutte insieme (±0,3 °C). Al Giorno 1 (20 °C) faceva un ciclo ogni
+  ~14 min, accesa metà del tempo. Da fare nel firmware: tutte e tre per
+  scaldare, poi una o due per mantenere, scegliendo quante in base a quanto
+  sale o scende la temperatura. Vantaggi: meno sbalzi e meno calore diretto
+  sui pezzi bassi vicino alla stufa (le alogene scaldano per irraggiamento e
+  asciugano la superficie). Intanto c'è già "Lampade del termostato" (1–3).
+- **Angolo freddo**: parete verso la cantina e pavimento in quell'angolo
+  fanno condensa nei primi giorni (pavimento ~13,9 °C contro rugiada 14,7 a
+  20 °C / 72 %). Isolare la parete dal lato cantina è escluso per motivi
+  estetici (decisione dell'utente, 09/12): restano soglie di condensa e
+  preriscaldo. Il conflitto si concentra nei giorni 2–5 (18–16 °C); dal giorno
+  6 il margine torna positivo da solo.
+- **Pilota e cacciatorini**: il pilota ha budello più spesso; i cacciatorini
+  asciugano più in fretta. Con l'umidificatore bloccato dall'anticondensa
+  l'unica leva per rallentare è fare meno raffiche (correzione UR, ventole
+  senza lavoro orario).

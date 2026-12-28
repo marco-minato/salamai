@@ -137,7 +137,31 @@ perché una ventola che gira lo porterebbe basso all'avvio (modalità download).
 
 ## 5. Temperatura (lampade)
 
-Regolazione a gradini sull'errore `e = T_target − T`, con isteresi:
+**Implementato il 09/12/2026** (interruttore "Stufa a gradini", spento al
+primo avvio; spento = tutte le lampade di "Lampade del termostato" insieme):
+
+- il termostato resta quello di prima (accende sotto obiettivo − 0,3,
+  spegne tutto sopra obiettivo + 0,3);
+- a ogni accensione parte con le lampade imparate (`n_base`, salvato in
+  flash, inizialmente 2), oppure con 3 se la camera è oltre 1 °C sotto
+  l'obiettivo;
+- ogni 5 min con le stesse lampade, se la temperatura non sta salendo (meno
+  di 0,05 °C negli ultimi 2 min) aggiunge una lampada; mai più di 3; non ne
+  toglie durante il riscaldamento. Si guarda la salita recente perché la
+  sonda è in ritardo di 3-4 min (prova del 09/12: con 2 lampade la
+  temperatura è scesa ancora 0,5 °C prima di risalire);
+- a fine riscaldamento impara: se ha dovuto aggiungere lampade riparte da
+  quelle; se è arrivato in meno di 8 min senza aggiungerne, prova con una in
+  meno; le partenze forzate a 3 non insegnano niente;
+- sensore "Stufa lampade di partenza" per seguire l'apprendimento.
+
+Perché non la tabella sull'errore qui sotto: al Giorno 1 (20 °C) la camera
+perde ~600 W (stufa da 1200 W accesa metà del tempo), più di una lampada.
+Con "1 lampada vicino all'obiettivo" la temperatura si fermerebbe 1–1,5 °C
+sotto, dove scatta la seconda. Partire dalle lampade che sono servite la
+volta prima evita l'errore fisso. Da fare: rotazione della lampada di base.
+
+Progetto iniziale (non usato), regolazione sull'errore `e = T_target − T`, con isteresi:
 
 | Lampade accese | Condizione (salendo) | Condizione (scendendo) |
 |---|---|---|
@@ -430,3 +454,47 @@ Zanotti), T e UR della cantina dallo Shelly H&T (unica fonte).
     come a secco; l'umidificatore è vuoto al secondo colpo a secco di fila.
     Dopo un riavvio di HA la prima accensione aspetta la pausa;
   - **estrattore**: la stima dei minuti usa 55 m³/h misurati (decisione 24).
+
+### 11 bis. Migrazione decisa il 23/12/2026
+
+Dopo la notte del 22-23/12 (estrattore rimasto acceso 7 ore per un comando di
+HA perso in una caduta della rete) l'utente ha deciso di non aspettare la fine
+del ciclo: **firmware autonomo, configurazione modificabile da HA e dal bot**.
+
+1. **Rete di sicurezza** (firmware del 23/12, da installare): timer su ogni
+   relè (raffica + 1 min, colpo + 30 s) e autonomia di base dopo 5 min senza
+   HA. Valori passati da HA con `salumi_sincronizza_scheda`.
+2. **Firmware completo** (§3–§10, con le tarature del passo intermedio sopra:
+   colpi 1/4 min, ventole solo a stufa spenta e umidificatore acceso, niente
+   ricircolo orario, margine di condensa solo sulla parete, spike della
+   parete scartati, `delta_ah_min` 0,7, isteresi estrattore 1,5, fase 16 =
+   stagionatura senza scadenza con T/UR proprie).
+3. **Modalità ombra**: interruttore "Comanda la scheda" spento → la scheda
+   calcola e pubblica cosa farebbe (sensore di testo "decisione") senza
+   toccare i relè; HA comanda come oggi. Confronto di 1-2 giorni.
+4. **Passaggio**: interruttore acceso → comanda la scheda; HA disattiva le
+   sue automazioni di controllo (stesso interruttore, reversibile).
+5. **Dopo**: tolte da `salumi_aria.yaml` le automazioni doppie; `strumenti.py`
+   (`imposta`, `emergenza`) lavora sui `number` della scheda con le stesse
+   regole (strategia = proposta all'utente, avarie = da solo).
+
+**Stato al 27/12/2026**
+
+- Passo 1: installato il 24/12 08:06, provato alle 08:46 (integrazione ESPHome
+  disattivata a metà raffica: estrattore spento dalla scheda).
+- Passi 2-3: `esphome/pacchetti/camera-controllo.yaml`, installato il 24/12
+  10:28 in ombra. Confronto 24/12 10:28 → 25/12 08:30: colpi, ventole e
+  raffiche identici a HA, salvo "vorrebbe estrattore" di 30 s con UR che
+  oscilla attorno alla soglia.
+- Passo 4: "Comanda la scheda" acceso il 25/12 09:09. Con l'interruttore
+  acceso non fanno niente `switch.salumi_umidificatore` (turn_on/turn_off),
+  `salumi_ricambio`, `salumi_ventole` e `script.salumi_ventole_imposta`.
+  Restano a HA: setpoint della stufa (stessi valori, servono ai ripristini dopo
+  le sicurezze), sicurezze, guardia attuatori, `emergenza` del bot, avvisi,
+  sincronizzazione. Interruttore irraggiungibile = riprende HA.
+- Correzione installata il 26/12 00:01: raffica "umido" solo con UR sopra la
+  soglia per 1 min (prima la scheda, leggendo ogni 10 s, faceva 1,7 raffiche/h
+  contro 0,9 di HA); durate di raffica e colpo esatte (+2 s di margine sul giro).
+- Programma "Artigianale" aggiunto il 27/12 (terza opzione della select,
+  indice 2): DA INSTALLARE prima del prossimo lotto.
+- Passo 5: rimandato a fine ciclo, a camera vuota.
