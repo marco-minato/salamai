@@ -496,5 +496,5 @@ del ciclo: **firmware autonomo, configurazione modificabile da HA e dal bot**.
   soglia per 1 min (prima la scheda, leggendo ogni 10 s, faceva 1,7 raffiche/h
   contro 0,9 di HA); durate di raffica e colpo esatte (+2 s di margine sul giro).
 - Programma "Artigianale" aggiunto il 27/12 (terza opzione della select,
-  indice 2): DA INSTALLARE prima del prossimo lotto.
+  indice 2): installato il 28/12.
 - Passo 5: rimandato a fine ciclo, a camera vuota.
